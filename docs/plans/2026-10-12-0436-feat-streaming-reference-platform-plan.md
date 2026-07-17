@@ -1,0 +1,922 @@
+---
+title: Streaming Reference Platform First Release - Plan
+type: feat
+date: 2026-10-12
+topic: streaming-reference-platform
+artifact_contract: ce-unified-plan/v1
+product_contract_source: ce-brainstorm
+execution: code
+deepened: 2026-10-12
+---
+
+# Streaming Reference Platform First Release - Plan
+
+## Goal Capsule
+
+- **Objective:** A reviewer can start one local stack from a clean checkout, feed it a seeded booking stream with duplicates, reordering, conflicts, tombstones, late events and crashes, and see the same accepted history drive replay-safe booking state, historical analytics, a business dashboard and scheduled warehouse runs, with every claim backed by reproducible evidence.
+- **Product authority:** `Docs/Requirements/DC/Projects/streaming-reference-platform.md` and section 1 of `Docs/Requirements/DC/Github.md` (both read-only). The user was unreachable during this brainstorm; every open product decision below was decided by team lead (autonomous) and is logged in `DC/BLOCKERS.md` for the user's later review.
+- **Active scope:** the first release named in `Docs/Requirements/DC/Projects/README.md` (recoverable ingestion, historical booking analytics, a business dashboard and scheduled warehouse operations), which is requirement-doc milestones 1-7. Milestone 8 (consume a released contracts toolkit) is not active scope.
+- **Means:** a database-enforced ingestion routine shared by the Flink sink and the fixture loader (KTD3), run-scoped warehouse generations published by compare-and-swap (KTD9, KTD10), all on a capped Compose stack (KTD2).
+- **Open blockers:** none block planning. Optional BigQuery execution and a hosted CI run are pending because no cloud account or remote exists (R40, R41).
+- **Execution profile:** milestones M0-M7 run in order; each milestone ends with its exit evidence saved to `docs/evidence/m<N>.md` before the next starts. Units inside a milestone follow their `Dependencies`.
+- **Stop conditions:** stop a milestone and report evidence after two serious failed attempts at the same exit check; stop and log a blocker if any step would need cloud credentials, a privileged container, the Docker socket, or a cap above the track budget.
+- **Who finishes:** the DC implementer runs `ce-work` per milestone, the DC reviewer runs `ce-code-review`, the team lead runs `ce-compound` and checkpoints with the user. Commits stay local on a feature branch.
+
+---
+
+## Product Contract
+
+### Summary
+
+Build one local booking data path on Kafka, a Java Flink job and PostgreSQL that converges under duplicate delivery, replay, late arrival and process failure. The same accepted ledger feeds dbt-built historical dimensions, booking and fee facts and marts, published atomically by a scheduled Python runner and read by a Streamlit business dashboard, with Prometheus and Grafana for operations. Everything runs in Docker Compose on one host inside about 3 CPUs and 5 GB.
+
+### Problem Frame
+
+Booking events arrive out of order, repeat after retries, or arrive after a window closes, and a process can restart after writing but before recording progress. Each of those can corrupt current booking state, historical dimension joins and business totals without any visible error. Later DC repositories (the contracts toolkit and the migration workflow) need a trusted event model, recovery rules, fixtures and reconciled metrics to build on, and nothing in the track provides them yet.
+
+The requirement doc deliberately leaves six values open (watermark delay, allowed lateness, replay horizon, tombstone restoration, open SCD intervals, generation retention) and insists tests encode chosen values. It also forbids claiming exactly-once from checkpointing, presenting simulations as observations, or reporting an unexecuted check as passed.
+
+### Actors
+
+- A1. Reviewer or operator: runs the documented `make` commands, inspects evidence, dashboards and run logs.
+- A2. Synthetic producer: emits seeded booking events and manifests, including deliberate faults.
+- A3. Streaming job: validates events, maintains provisional windows and writes the ledger and current state.
+- A4. Warehouse runner: snapshots inputs, builds models, validates and publishes run generations on a schedule or on demand.
+- A5. Business dashboard viewer: filters published metrics by date, region and one currency.
+
+### Key Decisions
+
+All entries below were decided by team lead (autonomous); none is session-settled by the user.
+
+- **Keep Apache Kafka as the broker, one KRaft node with a capped heap, over Redpanda.** The doc names Kafka; a single capped KRaft node fits the budget at roughly Redpanda's floor, so a stack substitution buys little and would need user sign-off. Revisit if measured broker memory breaks the budget. Governs R1.
+- **PostgreSQL is both sink and warehouse; no DuckDB or BigQuery substitute.** The doc makes PostgreSQL the local warehouse, so no substitution is needed; BigQuery stays an optional, pending extension. Governs R1, R40.
+- **The Python runner is the only scheduler; no orchestration platform.** The doc lists an orchestration platform as a non-goal. Governs R26.
+- **Final-state guarantee comes from the database, not from Flink.** Flink delivers at-least-once into an idempotent transactional sink; a two-phase-commit/XA sink was rejected as extra machinery that the database identity rules already make unnecessary. Governs R6, R7, R12.
+- **The ledger path is not windowed.** Every valid event reaches the ledger and current-state rules regardless of lateness; lateness only decides whether an event counts in a provisional one-minute window or goes to the durable late route. Governs R9, R10.
+- **Watermark delay 10 s, allowed lateness 30 s, idle-source timeout 30 s,** held in a versioned scenario configuration. Small enough for visible late routing in short scenarios, large enough that normal reordering in the generator stays in-window. Governs R9.
+- **Replay horizon: Kafka retention 7 days; ledger, tombstones, rejections and run manifests are never deleted in this release.** Replay claims are tested only inside that horizon. Governs R11.
+- **A deleted booking cannot be restored.** A greater revision after a tombstone is rejected until a separate restoration rule exists, as the doc's first fixture requires. Governs R5.
+- **Open SCD interval end is the sentinel `9999-12-31T00:00:00Z`, never NULL,** with an explicit current flag. Keeps half-open range predicates total and maps cleanly to BigQuery later; Postgres `infinity` was rejected as non-portable. Governs R16.
+- **Generation retention: keep the published generation plus the two previous validated ones; keep failed-run outputs at least 7 days.** Pruning refuses any generation still referenced. Governs R29.
+- **One JSON envelope contract with RFC 8785 canonicalisation and SHA-256 payload hashes,** checked by shared known-answer vectors in both Java and Python so the two languages cannot disagree on identity. Governs R3, R4.
+- **The analytics fixture loader writes through the same database ingestion rules as the streaming sink.** Analytics, warehouse and later migration work can then run on fixtures without the streaming services, and a test proves both paths give the same ledger. Governs R14.
+- **Supported currencies are EUR (exponent 2), USD (2) and JPY (0).** JPY exercises the zero-exponent display path. Governs R22.
+- **CI means a local `make ci` run inside Docker with saved evidence.** A hosted workflow file may exist but stays pending, since commits are local and there is no remote. Governs R41.
+- **Only deletion is terminal; a greater confirmed revision may un-cancel a booking.** The doc's "cancellation retains a cancelled state" is read as "older events cannot revert it", which revision ordering already guarantees. Governs R5, R42.
+- **The same booking revision under a second event ID is rejected as `revision_duplicate`, even with identical content.** Accepting it would double-count `fct_booking_event`. Governs R5, R42.
+- **A backfill recomputes its interval over the currently published manifest, not a fresh one.** A fresh manifest would mix cutoffs inside one generation; new rows wait for the next incremental run. Governs R32.
+- **A tick whose manifest equals the published one records `no_change` and creates no generation.** Avoids a new generation every minute; R33's unchanged retry is tested by re-running the same run explicitly. Governs R26, R33.
+- **A live run that fails the source-freshness gate is `blocked_stale` and leaves the pointer unchanged,** even when it holds newer rows than the published run. Governs R34.
+
+### Requirements
+
+**Event contract and fixture oracle**
+
+- R1. The local stack is one Kafka broker, one Flink job (JobManager and TaskManager), one PostgreSQL database, the Python runner, Streamlit, Prometheus and Grafana, started by Docker Compose with versions pinned.
+- R2. The booking envelope carries the doc's required fields and rules (`Docs/Requirements/DC/Projects/streaming-reference-platform.md`, "Input schemas and identity"); `schema_version` selects the payload contract before validation.
+- R3. Each accepted ledger row keeps the original payload, its canonical hash and the accepted timestamp.
+- R4. The fixture manifest declares, before execution, every accepted, rejected and intentionally late identity, the expected final booking rows, dimension corrections and fee totals; expected values are hand-specified, never generated by the pipeline under test.
+
+**Replay-safe ingestion**
+
+- R5. Booking state follows the doc's ordering, replay and deletion rules 1-8, with restoration after deletion rejected (reason `restore_after_delete`).
+- R6. Ledger insertion and any current-state change commit in one database transaction, and re-applying a committed event changes no business state.
+- R7. Database identity and revision checks stay effective after Flink state expiry or checkpoint restore.
+- R8. Every rejected event is stored with its original payload, the identity it collided with when applicable, and a reason code.
+- R9. One-minute event-time activity windows use the declared watermark and lateness values; their outputs are labelled provisional.
+- R10. An event beyond allowed lateness is written to a durable late route, still reaches the ledger under R5, and is marked reconciled once a published run's manifest includes it.
+- R11. A replay records its source range, contract version, input manifest and expected reconciliation boundary, and is marked complete only after ledger, state and mart checks pass.
+- R12. Restarting after a crash between database commit and checkpoint converges to the expected tables, and the evidence shows that the replayed events were actually re-applied as no-ops.
+- R13. While the database is unavailable, retries and backpressure are visible and no event is lost after recovery.
+- R14. The fixture loader applies the same ingestion rules as the sink, so loader and stream produce identical ledgers for the same input.
+- R42. Every ingestion outcome uses a closed reason-code set published in the contract: `invalid_contract`, `unknown_schema_version`, `status_type_mismatch`, `event_id_conflict`, `revision_conflict`, `revision_duplicate`, `restore_after_delete`; re-delivering an already rejected event adds no second rejection.
+
+**Historical analytics**
+
+- R15. Models follow the doc's grains (`fct_booking_event`, `fct_booking`, `dim_customer_history`, `dim_property_history`, `fct_booking_fee`, `mart_booking_daily`, `mart_fee_daily`), and every versioned output carries `run_id`.
+- R16. Dimension history uses non-overlapping half-open `[valid_from, valid_to)` intervals with exactly one match per key at any as-of time; `valid_from` is domain time and `recorded_at` and processing time are kept separately.
+- R17. Bookings join dimensions at `booked_at`; fees join their immutable property key at `effective_at`.
+- R18. A missing dimension version or fee parent produces a recorded unresolved key and a visible unknown member, never a dropped fact, and blocks publication of a completed fixture.
+- R19. A retroactive dimension correction rebuilds the affected intervals and reassigns affected facts, without becoming a new business interval because of its arrival time.
+- R20. Fee entries follow the doc's earned/reversal rules: an unmatched reversal is staged until its parent arrives, and a cumulative over-reversal is rejected in source commit order, so incremental and full builds reject the same entry; fee rejections use `over_reversal`, `reversal_mismatch` or `fee_entry_conflict`.
+
+**Metrics and dashboard**
+
+- R21. Bookings, cancellation rate, active booking value and net fee revenue are defined once in SQL as the doc's metric table states, and the dashboard and tests call the same SQL.
+- R22. Money stays in integer minor units through aggregation; display uses the fixture currency exponent, and no two currencies are ever summed.
+- R23. Booking and fee facts are aggregated separately before any combination, so multiple fees never multiply booking counts or amounts.
+- R24. The dashboard offers a UTC date range, a property-region filter and a single required currency; it shows the four metric cards, daily trends, a detail table, labelled booking-date and fee-effective-date series, unknown values, the published run ID, source cutoff and stale or error status.
+- R25. A dashboard request captures the published pointer once and uses that run ID for every panel; an empty denominator, and a stack with no published generation yet, each show an explicit empty state.
+
+**Scheduled warehouse operations**
+
+- R26. One Python runner offers a 60-second schedule and a one-shot mode; a database-backed lock admits one writer, and an overlapping tick is recorded as skipped.
+- R27. Each run captures committed inputs into an immutable manifest (sorted IDs, revisions and hash) under a consistent snapshot, and retries reuse that manifest.
+- R28. Stages run in the doc's dependency order and record start, end, attempt, input hash, error category and publication status.
+- R29. A run publishes by switching the pointer in one transaction only after grain, interval, relationship and reconciliation checks pass; a failed run leaves the prior generation published, and rollback to a retained generation is recorded.
+- R30. Transient database failures retry up to three times with bounded backoff; contract, identity and semantic failures fail at once; a restarted runner resumes the recorded manifest or marks the abandoned run failed.
+- R31. Incremental runs recompute changed bookings, fee entries and dimension revisions, including both old and new date and region groups, by comparing manifests rather than an event-time cursor.
+- R32. An interval backfill takes a half-open UTC `[FROM, TO)`, includes the dependencies its results need, and preserves unaffected outputs of the prior complete generation.
+- R33. Incremental, unchanged retry, interval backfill and full rebuild produce identical logical outputs over the same manifest, ignoring execution metadata.
+- R34. Live runs apply source-freshness gates; fixture and backfill runs validate completeness against their declared manifest or closed interval and are never presented as meeting a live freshness objective.
+
+**Quality, observability and measurement**
+
+- R35. The SLO evaluator computes source freshness, analytical freshness, completeness, uniqueness and referential integrity with the doc's definitions and demo objectives, and the dashboard and evaluator share those definitions.
+- R36. Grafana shows consumer lag, checkpoints, retries, reconciliation backlog and SLO status; it does not replace the business dashboard.
+- R37. A 30-minute active-input reference run publishes its sampling timestamps, numerator, denominator, missed samples and result, failures included; a shorter smoke run is never presented as that window.
+- R38. A filtered booking query and a fee trend query are benchmarked before and after one index or pre-aggregation change on the same fixture hash, with plans, buffers, sizes, checksums and timing distributions retained and no invented cloud savings.
+
+**Release and environment**
+
+- R39. A clean checkout documents prerequisites, commands (`make demo`, `make verify`, `make scenario`, `make analytics-demo`, `make warehouse-run`, `make warehouse-backfill`, `make benchmark-query`, `make down`), service addresses, resource needs, retained data, recovery steps and teardown.
+- R40. No cloud account is needed; BigQuery and Pub/Sub execution are recorded as pending, never as passed.
+- R41. Each milestone saves its gate results under `docs/evidence/`; any check that did not run is recorded as pending with its reason.
+
+### Key Flows
+
+- F1. Streaming ingestion
+  - **Trigger:** The producer emits a seeded scenario to Kafka.
+  - **Actors:** A2, A3
+  - **Steps:** Flink validates the envelope, routes invalid events to rejection, applies each valid event through the transactional sink, emits provisional windows, and routes beyond-lateness events to the late route.
+  - **Outcome:** The ledger, current state, rejections and late records equal the fixture manifest.
+  - **Covered by:** R2-R10
+- F2. Crash and replay recovery
+  - **Trigger:** The TaskManager is killed after a sink commit and before the next checkpoint, or the database goes away.
+  - **Actors:** A1, A3
+  - **Steps:** Flink restarts from the last completed checkpoint, re-reads the retained range, and the sink treats re-applied events as no-ops.
+  - **Outcome:** Final tables equal the expected state, and evidence counts the no-op re-applications.
+  - **Covered by:** R11-R13
+- F3. Scheduled warehouse run
+  - **Trigger:** A 60-second tick, or `make warehouse-run` / `make warehouse-backfill`.
+  - **Actors:** A4
+  - **Steps:** Take the lock, snapshot inputs to a manifest, validate sources, build staging, history, facts and marts under a new run ID, run checks, then switch the pointer in one transaction.
+  - **Outcome:** A new validated generation is published, or the prior one stays with a visible stale or error state.
+  - **Covered by:** R26-R34
+- F4. Dashboard request
+  - **Trigger:** A viewer loads or filters the dashboard.
+  - **Actors:** A5
+  - **Steps:** Read the pointer once, query shared metric SQL for that run ID, render cards, trends and detail with status labels.
+  - **Outcome:** Displayed values equal direct SQL and the independent expectations for the same run.
+  - **Covered by:** R21-R25
+
+### Acceptance Examples
+
+- AE1. **Covers R5.** Given booking B at version 3 is current, when version 2 arrives later, then the ledger keeps version 2 as an accepted event and current state stays at version 3.
+- AE2. **Covers R5, R8.** Given event E was accepted, when E arrives again with a different payload hash, then the original row is unchanged and a rejection with reason `event_id_conflict` stores the new payload.
+- AE3. **Covers R5.** Given B is tombstoned at version 4, when version 5 arrives, then it is rejected with `restore_after_delete` and B stays deleted; when version 2 arrives, the ledger accepts it and current state stays deleted.
+- AE4. **Covers R9, R10.** Given a window closed with the watermark past its end plus 30 s, when an event for that window arrives, then it is in the late route and the ledger, and the next published booking mart includes it while the provisional window does not.
+- AE5. **Covers R12.** Given the TaskManager halts after committing events 41-50 and before a checkpoint, when the job restarts, then the tables equal the expectation and the no-op re-application count is at least 10.
+- AE6. **Covers R18, R29.** Given a fee whose booking is missing in a completed fixture, when a run reaches validation, then publication is blocked, the unresolved key is recorded, and the dashboard still shows the prior run as stale.
+- AE7. **Covers R19, R31.** Given a property moves region retroactively from 2026-01-01, when the next incremental run publishes, then both the old and new region groups for affected dates equal a full rebuild.
+- AE8. **Covers R26.** Given a run holds the lock, when the next tick fires, then that tick is recorded as skipped and no second writer starts.
+- AE9. **Covers R25.** Given a cohort with no bookings, when the viewer filters to it, then cancellation rate shows an explicit empty state rather than zero.
+- AE10. **Covers R22.** Given EUR and JPY fees on the same day, when the viewer selects JPY, then only JPY amounts appear, displayed with no decimal places.
+- AE11. **Covers R5.** Given B is cancelled at version 2, when confirmed version 3 arrives, then B is confirmed again; when the older version 1 arrives afterwards, the ledger accepts it and B stays confirmed.
+- AE12. **Covers R32.** Given run N is published and new events arrived since, when `make warehouse-backfill FROM=2026-01-01 TO=2026-01-03` publishes, then the new generation has run N's manifest hash and its interval rows equal a full rebuild of that manifest.
+
+### Success Criteria
+
+- The release checklist in the requirement doc ("Release checklist") is satisfied item by item from saved evidence, with cloud items marked pending.
+- Every row of the doc's test matrix maps to a passing scenario with a reproducible command, or to a recorded reason it is manual.
+- The whole stack, including dashboards, runs within about 3 CPUs and 5 GB of container limits, verified from the running containers.
+- An environment condition claimed in evidence (time zone, locale, fresh clone, caps) is asserted inside the run that claims it.
+
+### Scope Boundaries
+
+- Requirement-doc milestone 8 (consuming a released `data-contracts-toolkit`) waits for DC project 2; this release keeps its own contract validation.
+- Optional BigQuery adapter, Pub/Sub ingestion, Terraform and any GCP deployment.
+- Learned volume-anomaly baselines and seasonality; volume anomalies stay informational.
+- Extracting `booking-analytics`, `data-quality-slo` or a dbt template into separate repositories.
+- Ledger or tombstone retention cleanup, and booking restoration after deletion.
+- Cross-currency conversion, automatic settlement, multiple warehouses, an orchestration platform and a platform UI (doc non-goals).
+- Considered and not built: automatic JobManager restore from the newest retained checkpoint. A fresh start from committed offsets converges through idempotent ingestion and loses only provisional windows; a requirement to preserve window state across JobManager restarts would reopen it.
+- Considered and not built: resuming an abandoned warehouse run after a runner restart. R30 allows marking it failed, and the next tick publishes from a fresh manifest; evidence of long runs being lost repeatedly would reopen it.
+- Considered and not built: re-checking envelope rules inside the ingestion function. Ledger CHECK and foreign-key constraints are the database backstop; a third caller that skips validation would reopen it.
+
+### Dependencies / Assumptions
+
+- The host provides Docker with Compose; other tracks share the host, so this track stays within its cap and runs one heavy test suite at a time.
+- Image tags available at implementation time may differ from today's; M0 pins what it actually tests.
+- No GitHub remote exists, so "CI" evidence is local container runs.
+
+
+### Sources / Research
+
+- `Docs/Requirements/DC/Projects/streaming-reference-platform.md` (authority for rules, grains, metrics, protocol, test matrix and measurement protocol).
+- `Docs/Requirements/DC/Github.md` section 1 (bounded release, failure scenarios, acceptance evidence).
+- `KW/agentic-code-reviewer/docs/solutions/workflow-issues/evidence-must-prove-what-it-claims.md`, `KW/agentic-code-reviewer/docs/solutions/logic-errors/tool-line-numbers-drift-from-diff-lines.md`, `KW/agentic-code-reviewer/docs/solutions/build-errors/ntfs-mount-hides-missing-exec-bit.md`, `JH/workflow-management-app/docs/solutions/database-issues/retries-hide-lock-order-deadlocks-in-concurrency-tests.md`, `JH/workflow-management-app/docs/solutions/workflow-issues/one-playwright-runner-at-a-time-on-the-shared-e2e-database.md` (workspace paths relative to `Projects/`).
+- `Docs/Requirements/DC/Projects/README.md` (project order, module ownership; the toolkit is not a prerequisite for the streaming path).
+
+**Product Contract preservation:** changed: R20 and R25 clarified, R42 and AE11-AE12 added, five Key Decisions added (un-cancel, `revision_duplicate`, backfill manifest, `no_change`, `blocked_stale`). Why: planning flow analysis found these behaviors unspecified; decided by team lead (autonomous) and logged in `DC/BLOCKERS.md`.
+
+---
+
+## Planning Contract
+
+### Key Technical Decisions
+
+All KTDs were decided by team lead (autonomous).
+
+- KTD1. **Pinned toolchain, digest-locked.** Flink `2.2.1-java17` with `flink-connector-kafka 5.0.0-2.2` (the newest officially paired release; no connector exists for Flink 2.3), Apache Kafka `4.3.1`, PostgreSQL `18.6`, Python 3.12, dbt-core `1.12.5` with dbt-postgres `1.11.0`, Streamlit `1.65.0`, Prometheus `v3.15.0`, Grafana `13.2.3`, confluent-kafka `2.16.0`, psycopg `3.3.6`, `rfc8785 0.1.4`, prometheus_client `0.26.0`, PostgreSQL JDBC `42.7.14`, Maven 3.9 on Temurin 17. U1 resolves every image tag to an `@sha256` digest and records it with the date in `docs/decisions/0001-toolchain-pins.md`; Python and Java dependencies are locked (`requirements.lock`, Maven versions without ranges). Versions found unavailable at M0 are bumped to the nearest tested patch and recorded, never swapped for another product.
+- KTD2. **Compose topology under one budget.** Compose project `dc-streaming-reference-platform`; every service, volume and network carries `jobs.team: dc` and `jobs.repo: streaming-reference-platform`; each service runs as the user in the table below: the host UID for repo-built and stateless images, and the official image's own non-root user where initdb or data-directory ownership requires it; no `privileged`, `network_mode: host`, Docker socket or extra capabilities; only the repo directory is bind-mounted. Services are grouped by profile so the default stack and the test stack each stay inside about 3 CPUs and 5 GB. Budget (container limits; Flink process sizes set inside the limit):
+
+  | Service | Profile | CPUs | Memory limit | User | Notes |
+  |---|---|---|---|---|---|
+  | `kafka` | core | 0.40 | 768m | host UID | KRaft combined node, heap 384m, 3 partitions on `booking-events` |
+  | `flink-jobmanager` | core | 0.30 | 896m | image `flink` | `jobmanager.memory.process.size` 768m, metaspace lowered |
+  | `flink-taskmanager` | core | 0.60 | 1216m | image `flink` | process size 1088m, 1 slot, managed fraction 0.1 (HashMap backend), `restart: on-failure` |
+  | `postgres` | core | 0.50 | 512m | image `postgres` | data volume mounted at `/var/lib/postgresql` (PG 18 layout) |
+  | `warehouse-runner` | analytics | 0.40 | 512m | host UID | scheduled mode; also runs the SLO sampler as a second process |
+  | `dashboard` | analytics | 0.20 | 384m | host UID | Streamlit |
+  | `prometheus` | ops | 0.15 | 256m | image `nobody` | 7-day local retention |
+  | `grafana` | ops | 0.15 | 256m | host UID | file-provisioned |
+  | `producer` | tools (run --rm) | 0.20 | 256m | host UID | seeded scenarios |
+  | `probe` | tools (run --rm) | 0.20 | 256m | host UID | python-runtime image; runs M7 API and SLO checks while `dev` is down |
+  | `dev` | tools (run --rm) | 1.00 | 1280m | host UID | tests, dbt, Maven (Maven heap capped at 512m) |
+
+  The `flink-job` image stage pre-creates the checkpoint mount directory owned by `flink`. Allowed combinations, which `check_compose` enforces: **demo** (core, analytics, ops, producer: 2.90 CPUs, about 4.94 GiB); **test** (core, producer, dev: 3.00 CPUs, about 4.81 GiB); **m7** (core, warehouse-runner, ops, producer, probe, with the dashboard stopped: 2.90 CPUs, about 4.81 GiB). `make verify` stops the analytics and ops profiles before it starts `dev`.
+- KTD3. **One ingestion routine in PostgreSQL.** A single PL/pgSQL function applies identity, revision, tombstone and outcome logging inside the caller's transaction; the Flink sink and the Python loader both call it, so R7 and R14 hold by construction rather than by two implementations agreeing. Envelope schema validation and hashing run in Java and Python before the call; the database backstop is declarative CHECK and foreign-key constraints on the ledger (positive version, status set, currency in the currency table), not a third copy of the rules in function code.
+- KTD4. **Two canonical hashes and one timestamp form.** `envelope_hash` is SHA-256 over the RFC 8785 canonical full envelope (event identity, R3); `business_hash` is the same over the envelope without `event_id` and `emitted_at` (revision conflicts). The contract admits only RFC 3339 UTC timestamps with `Z` and exactly six fractional digits, and caps `amount_minor` at 2^53-1, so JCS number formatting cannot diverge. Known-answer vectors in `contracts/vectors/canonical-hash.json` are checked by both the Java and Python test suites. The Java side vendors a small JCS serializer tested against the RFC 8785 vectors, because the published Java library has been unmaintained since 2018.
+- KTD5. **Ledger keys decide conflicts; first committed wins.** The ledger has unique keys on `event_id` and on `(booking_id, booking_version)`; current state advances only on a greater version of a non-deleted booking. Rejections are idempotent on `(event_id, envelope_hash, reason)`; an unparseable event's identity is the SHA-256 of its raw bytes on both paths, and Kafka coordinates are stored only as non-identity metadata excluded from loader-vs-stream digests. Every application attempt is appended to an `ingest_attempt` log in the same transaction; that table, not a Prometheus counter, is the evidence authority for R12's no-op count.
+- KTD6. **Flink job shape.** Kafka source (fixed parallelism 1, committed-offsets start with earliest fallback) feeds a validation step; valid events go to the ledger sink and, in parallel, to one-minute event-time windows; invalid events go to the ledger sink as rejections. The ledger sink is a Sink V2 writer that applies one database transaction per event, flushes before every checkpoint, retries transient database errors in-operator with bounded backoff (making backpressure visible), and fails the task after exhausting retries; the job restart strategy is fixed-delay with unlimited attempts. The ledger sink starts a new operator chain, so a blocked sink shows as backpressure on the source task (`backPressuredTimeMsPerSecond`) rather than hiding inside one chained task. Windows use bounded out-of-orderness 10 s, allowed lateness 30 s and idleness 30 s from `scenarios/config/*.yaml`; window results upsert by `(window_start, key)` and are labelled provisional; beyond-lateness events go to an insert-once late-route table.
+- KTD7. **Checkpoints and restart without HA.** Checkpoints every 10 s (60 s in the crash scenario), retained on cancellation, three retained, filesystem storage on the `flink-checkpoints` volume. A TaskManager crash recovers from the JobManager's in-memory checkpoint store, and `restart: on-failure` brings the TaskManager container back. A JobManager restart has no HA and starts the job fresh from the consumer group's committed offsets (earliest as fallback); idempotent ingestion makes the re-read safe and only provisional window state is lost. Crash injection is a sink option (`fault.halt-after-commits`) that halts the TaskManager JVM immediately after a given commit count, only on the first job attempt (attempt number 0), and records the halt in the attempt log; it is off unless a scenario sets it. Replay runs the same job jar in a bounded replay mode under a distinct fixed job ID and its own consumer group, reading start and stop offsets from the replay record; the host scenario driver stops the live job, runs the replay to completion, then restarts the live job.
+- KTD8. **Schemas and roles separate the layers.** Schemas: `ingest` (ledger, current state, rejections, late route, windows, attempts), `source` (append-only dimension revisions and fee entries), `ops` (runs, manifests, stages, pointer, publications, samples, replays), `wh` (dbt staging and run-scoped outputs) and `published` (views exposing only validated generations). Roles: `ingest_writer` (execute the ingestion function, insert late/window rows), `loader` (same plus `source` inserts), `warehouse_runner` (read `ingest`/`source`, own `wh` and `ops`), `dashboard_reader` (select on `published` only). Append-only tables reject UPDATE and DELETE with a trigger. Migrations are plain ordered SQL files applied by a small Python migrator with a checksum table.
+- KTD9. **Run-scoped generations built by dbt.** Each run seals a manifest (sorted input keys and revisions with a SHA-256 hash, stored per run with its `base_run_id`) inside one REPEATABLE READ transaction. Because every source table is append-only, the manifest alone reproduces the inputs on any retry. dbt models are incremental tables using the `delete+insert` strategy with `unique_key='run_id'`, so every attempt of a run replaces that run's rows instead of appending a second copy; the runner passes `run_id`, `base_run_id` and `mode` as vars. Full mode computes every row from the manifest. Incremental mode computes an affected set and copies all other rows from the base generation. The affected set is: changed booking keys; new or changed fee entries; fee entries whose `booking_id` is a changed booking key; every reversal of an earned entry that gained a new reversal or whose parent changed; changed dimension keys; and both the old and new date/region groups of everything above. Interval backfill uses the published manifest, recomputes the interval plus its dependency closure and copies the rest. `fct_booking` is derived from the ledger's highest revision per booking within the manifest, never from mutable current state; a fixture-mode assertion compares the two. Reversal acceptance is evaluated in source commit order across the whole manifest, where commit order is a loader-assigned sequence on `source` fee rows.
+- KTD10. **Runner state machine with compare-and-swap publication.** The runner holds a session-level advisory lock on a dedicated connection, so a crash releases it. Ticks are fixed-rate and minute-aligned; each missed tick while the lock is held records one `skipped` row and nothing catches up. Run states: `skipped` (reason `lock_held` or `held`), `no_change`, `running`, `blocked_stale`, `blocked_unresolved`, `failed` (with category `transient_exhausted`, `contract`, `semantic` or `abandoned`), `superseded`, `published`, `rolled_back`. Publication updates the pointer only where it still equals the run's `base_run_id`, in the same transaction as the publication record; zero rows updated means `superseded`. On start, the runner marks every non-terminal run `failed/abandoned`, keeping its manifest and partial outputs for diagnosis; the next tick seals a fresh manifest. In-process retries of a failed stage reuse the same run ID and manifest. In live mode the source-freshness gate is evaluated at capture, before the manifest comparison, so a stalled source records `blocked_stale` even when its manifest equals the published one; `no_change` requires an unchanged manifest and a fresh source. SQLSTATE classes 08, 40001, 40P01 and 57P0x are transient; everything else fails immediately. A run wall-clock limit of 10 minutes aborts a hung run. One-shot and backfill modes wait up to 120 s for the lock, then record a skip and exit non-zero. Rollback and pruning take the same lock and the same CAS. A rollback also sets a publication hold in `ops`; scheduled ticks record `skipped` with reason `held` until an operator command clears it, so the next tick cannot republish the bad output.
+- KTD11. **Metric SQL is the single definition.** Each metric is one parameterised SQL file in `booking-analytics/sql/metrics/` taking `run_id`, date range, region list and currency. The dashboard, pytest and the benchmark all execute these files unchanged. Cancellation rate over a multi-day or multi-region selection is a ratio of sums. The dashboard reads the pointer once per Streamlit script run and caches by `(run_id, filters)`.
+- KTD12. **Lean observability.** Flink exports through its bundled PrometheusReporter; the runner and SLO sampler export with prometheus_client. No Kafka or PostgreSQL exporter is added: consumer lag comes from the Flink Kafka source metrics, and reconciliation backlog and SLO values come from runner gauges computed from SQL. Freshness samples are stored in PostgreSQL as the authority; Prometheus mirrors them for Grafana.
+- KTD13. **Tests run inside containers, without Testcontainers.** The Docker socket is off-limits, so integration tests reach compose services by service name from the `dev` container. Java: JUnit 5 unit tests plus Flink MiniCluster tests for topology and late routing inside `dev`. Python: pytest unit and integration suites. dbt: schema and singular data tests. Dashboard: Streamlit `AppTest` (headless). End-to-end scenarios are pytest modules driving the producer, Kafka, Flink and PostgreSQL. Container lifecycle steps (stopping and starting the JobManager, PostgreSQL or the live job) run from a host-side bash scenario driver, `scripts/scenario.sh`, invoked by `make scenario`, which runs each phase's assertions through `docker compose run --rm dev`. Only one scenario or integration runner touches the shared stack at a time: the host-side wrapper checks `docker ps --filter label=jobs.repo=streaming-reference-platform` for a running `dev` container before starting and redirects output to a file under `docs/evidence/raw/`.
+- KTD14. **Evidence proves its own conditions.** Every evidence run records commit, dirty-tree flag, image digests, fixture hashes, seed and container limits and users. Docker facts (`docker inspect`, image digests, `docker compose config --format json`) are collected by host-side shell into a JSON file under `docs/evidence/raw/`, since `dev` has no Docker socket and the host has no guaranteed Python; Python in `dev` validates and renders them. Each run also asserts inside itself the conditions it claims: `TZ=UTC`, an installed locale set with `setlocale`, and a session time zone check in PostgreSQL. The image installs `en_US.UTF-8` and `tr_TR.UTF-8` so the locale-independence check is real. A checklist entry may only say `passed`, `failed`, `unavailable` or `pending: <reason>`.
+- KTD15. **Hand-authored oracle, seeded volume.** Correctness fixtures are small YAML scenario files whose expected ledger, state, rejection, late, mart and metric values are written by hand in `booking-analytics/fixtures/expected/`; nothing in the oracle is produced by the code under test. A seeded generator produces volume for the 30-minute run (5 events/s, about 9,000 events) and for the query benchmark (500,000 booking events with matching dimensions and fees), each with a recorded seed and hash.
+- KTD16. **Scripts run through their interpreter.** The workspace mount has `core.fileMode=false`, so the Makefile and entrypoints call `python scripts/x.py` and `bash scripts/x.sh`; any file that must be executable in the image gets `chmod` in the Dockerfile.
+
+### High-Level Technical Design
+
+Component and data flow:
+
+```mermaid
+flowchart TB
+  P[producer: seeded scenarios] -->|booking-events, 3 partitions| K[(Kafka KRaft)]
+  K --> V[Flink: validate + hash]
+  V -->|valid + invalid| S[ledger sink: 1 txn per event]
+  V -->|valid| W[1-min windows, wm 10 s, lateness 30 s]
+  W -->|on time| WP[(ingest.window_provisional)]
+  W -->|late side output| LR[(ingest.late_route)]
+  S -->|ingest function| PG[(ingest: ledger, current, rejections, attempts)]
+  L[fixture loader] -->|same ingest function| PG
+  L --> SRC[(source: dimension revisions, fee entries)]
+  PG --> R[warehouse runner]
+  SRC --> R
+  R -->|seal manifest, dbt build run_id| WH[(wh: run-scoped outputs)]
+  WH -->|checks pass, CAS pointer| PUB[(published views)]
+  PUB --> D[Streamlit dashboard]
+  V -.metrics.-> PR[Prometheus]
+  R -.metrics.-> PR
+  PR --> G[Grafana]
+```
+
+Ingestion decision (owned by KTD3 and KTD5; outcome codes per R42):
+
+```mermaid
+flowchart TB
+  A[validated envelope] --> E{event_id in ledger?}
+  E -->|same envelope_hash| N1[no-op retry, attempt logged]
+  E -->|different hash| X1[reject event_id_conflict]
+  E -->|no| R{booking_id, version in ledger?}
+  R -->|yes, same business_hash| X2[reject revision_duplicate]
+  R -->|yes, different| X3[reject revision_conflict]
+  R -->|no| D{current state deleted?}
+  D -->|yes, greater version| X4[reject restore_after_delete]
+  D -->|yes, lower version| L1[ledger insert, state unchanged]
+  D -->|no| G{greater than current or no row?}
+  G -->|yes| L2[ledger insert + state upsert, one txn]
+  G -->|no| L1
+```
+
+Warehouse run lifecycle (owned by KTD10):
+
+```mermaid
+stateDiagram-v2
+  [*] --> skipped: lock held or publication hold
+  [*] --> capturing: lock acquired
+  capturing --> blocked_stale: live freshness gate
+  capturing --> no_change: manifest equals base, source fresh
+  capturing --> building: manifest sealed
+  building --> building: transient error, attempt <= 3
+  building --> failed: contract / semantic / attempts exhausted
+  building --> validating
+  validating --> blocked_unresolved: unresolved keys in closed input
+  validating --> publishing
+  publishing --> published: pointer == base, swap
+  publishing --> superseded: pointer moved
+  building --> abandoned: process crash
+  abandoned --> failed: marked on runner start
+  published --> rolled_back: operator rollback, sets hold
+```
+
+Booking current state by revision (KTD5, AE1, AE3, AE11): the first accepted revision creates the row in the state its type implies; a greater revision moves `confirmed` and `cancelled` freely between each other or to `deleted`; `deleted` is terminal, a greater revision is rejected and a lower one is ledger-only.
+
+### Output Structure
+
+```text
+streaming-reference-platform/
+  Dockerfile                      dev, python-runtime and flink-job targets
+  compose.yaml
+  Makefile
+  README.md
+  contracts/                      envelope schema v1, reason codes, vectors
+  producer/                       seeded producer, scenario runner, generator
+  flink/                          Maven project: job, sink, windows, tests
+  database/migrations/            ordered SQL files
+  database/migrate.py
+  loader/                         fixture loader (same ingest function)
+  scenarios/                      scenario YAML and config/ (watermark, lateness, partitions)
+  booking-analytics/
+    dbt/                          sources, staging, history, facts, marts, tests
+    sql/metrics/                  parameterised metric queries
+    dashboard/                    Streamlit app
+    fixtures/                     dimension/fee inputs, currencies, expected/
+  warehouse-runner/               runner, manifest, publication, backfill
+  quality/                        SLO sampler and evaluator
+  monitoring/                     prometheus.yml, grafana provisioning and dashboards
+  scripts/                        docker_facts.sh, check_compose.py, run_exclusive.sh, scenario.sh, evidence helpers
+  tests/                          python unit, integration and scenario suites
+  docs/decisions/ docs/evidence/ docs/runbooks/ docs/plans/
+```
+
+### Assumptions
+
+These were inferred without user confirmation (the user was unreachable) and stay labelled until reviewed:
+
+- A fixed partition count of 3 and source parallelism 1 are enough to exercise partitioning and reordering while keeping late classification deterministic; crash scenarios assert ledger and state only, because watermarks are not checkpointed.
+- Dimension revisions and fee entries enter through the loader (append-only), including during the 30-minute run, where the scenario config declares when they are appended.
+- Live-mode runs publish with a visible unresolved count and unknown members; only fixture and backfill runs block on unresolved keys.
+- A generation is never pruned while it was published in the last 15 minutes, is any run's base, or is referenced by a non-terminal run or replay.
+- Freshness sampling runs in its own process; a sample more than 30 s late or missing counts as bad, and an empty or rejection-only ledger counts as bad. The observation window and exclusions are written to a config file whose hash is saved before the first sample.
+- Completeness is evaluated once at producer-manifest closure plus 60 s; identities the fixture declares invalid, conflicting or restore attempts are not eligible; late identities stay eligible.
+- Late reconciliation status is a derived view: `reconciled` when the published manifest contains the event, `rejected` when a matching rejection exists, otherwise `pending`.
+- A replay record is created only by the operator scenario command; an automatic checkpoint restart is recorded as a recovery event, not a replay.
+- Resident memory of each service under the demo load fits its limit; U1 measures and records actual usage, and a breach is a blocker, not a silent cap increase.
+
+### Alternative Approaches Considered
+
+- **Per-run PostgreSQL schemas instead of `run_id`-keyed tables (KTD9).** Rejected: published views could not span schemas without dynamic SQL, and the doc requires `run_id` on every versioned output.
+- **Flink two-phase-commit (XA) sink instead of idempotent per-event transactions (KTD3, KTD5).** Rejected: it needs `max_prepared_transactions` and a committer, and still would not cover the loader path or state expiry.
+- **Flink MiniCluster in one container instead of JobManager plus TaskManager (KTD2).** Rejected: it saves about 0.5 GB but cannot show a TaskManager crash recovering under a live JobManager, which is the core recovery scenario.
+- **Redpanda instead of Kafka.** Rejected in the Product Contract Key Decisions; the measured broker footprint in U1 is the evidence that would reopen it.
+- **An orchestrator (Airflow, Dagster) for warehouse runs.** Rejected by the doc's non-goals and by the budget.
+- **Testcontainers for integration tests (KTD13).** Rejected: it needs the Docker socket, which the workspace forbids.
+
+### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Flink memory floors exceed the per-service limits | U1 starts the job at the planned sizes and records RSS; adjust within the 5 GB total or log a blocker |
+| JobManager restart without HA starts fresh | Accepted (KTD7): the job re-reads from committed offsets and idempotent ingestion converges; U8 tests a JobManager restart |
+| Provisional windows regress after a TaskManager restore (purged windows reopen with partial counts) | Accepted: windows are labelled provisional; evidence and Grafana never present window counts as reconciled after a recovery |
+| Java and Python disagree on canonical hashes | KTD4 shared vectors, including number, Unicode and timestamp edge cases, run in both suites |
+| Retries hide deadlocks or lock-order bugs in the runner | Deterministic lock-holder tests and attempt counts per round, as in the JH lock-order learning |
+| Two runners on the shared stack corrupt evidence | KTD13 host-side exclusive wrapper and file-redirected output |
+| Other tracks load the host and distort timings | Benchmarks record host load and repeat runs; timings are reported as distributions, not as single values |
+
+---
+
+## Implementation Units
+
+| U-ID | Title | Key files | Depends on |
+|---|---|---|---|
+| U1 | Container toolchain and compose stack | `Dockerfile`, `compose.yaml`, `scripts/check_compose.py` | none |
+| U2 | Repo skeleton, Makefile and evidence tooling | `Makefile`, `scripts/run_exclusive.sh`, `scripts/scenario.sh`, `scripts/evidence.py` | U1 |
+| U3 | Envelope contract, reason codes and hash vectors | `contracts/`, `flink/.../Canonical*`, `producer/canonical.py` | U2 |
+| U4 | Scenario fixtures and independent oracle | `scenarios/`, `booking-analytics/fixtures/` | U3 |
+| U5 | Database schemas, roles and ingestion function | `database/migrations/`, `database/migrate.py` | U2, U3 |
+| U6 | Producer and fixture loader | `producer/`, `loader/` | U4, U5 |
+| U7 | Flink job: validation, ledger sink, windows, late route | `flink/` | U5, U6 |
+| U8 | Checkpoint recovery, crash, outage and replay | `flink/`, `scenarios/`, `tests/scenarios/` | U7 |
+| U9 | dbt staging, dimension history and facts | `booking-analytics/dbt/` | U5, U6 |
+| U10 | Marts and model verification against the oracle | `booking-analytics/dbt/`, `tests/analytics/` | U9 |
+| U11 | Metric SQL | `booking-analytics/sql/metrics/` | U10 |
+| U12 | Streamlit business dashboard | `booking-analytics/dashboard/` | U11 |
+| U13 | Run metadata, lock, manifest and full-mode runs | `warehouse-runner/` | U10 |
+| U14 | Incremental, backfill, publication, rollback and recovery | `warehouse-runner/` | U13 |
+| U15 | Scheduled service, freshness gates and dashboard status | `warehouse-runner/`, `booking-analytics/dashboard/` | U12, U14 |
+| U16 | Prometheus and Grafana operations view | `monitoring/` | U8, U15 |
+| U17 | SLO sampler, evaluator and 30-minute reference run | `quality/` | U15, U16 |
+| U18 | Query benchmark experiment | `scripts/benchmark_query.py`, `docs/evidence/` | U15 |
+| U19 | Release documentation and clean-checkout verification | `README.md`, `docs/runbooks/` | U16, U17, U18 |
+
+### Milestone M0 - Toolchain and stack
+
+Exit criterion: the capped, labelled stack starts healthy from the repo, `check_compose` passes with a recorded negative control, and pins and in-run environment checks are saved in `docs/evidence/m0.md`.
+
+### U1. Container toolchain and compose stack
+
+**Goal:** a reproducible container toolchain and a compose stack that satisfies the workspace rules and the KTD2 budget.
+
+**Requirements:** R1, R39; KTD1, KTD2, KTD14, KTD16.
+
+**Dependencies:** none.
+
+**Files:** `Dockerfile`, `compose.yaml`, `.dockerignore`, `flink/conf/config.yaml`, `scripts/docker_facts.sh`, `scripts/check_compose.py`, `tests/infra/test_check_compose.py`, `tests/infra/fixtures/compose-*.json`, `docs/decisions/0001-toolchain-pins.md`.
+
+**Approach:**
+1. Multi-stage `Dockerfile`: a `dev` target (Python 3.12, dbt, psql client, Temurin 17, Maven, locales `en_US.UTF-8` and `tr_TR.UTF-8`, `TZ=UTC`), a `python-runtime` target for producer, loader, runner and dashboard, and a `flink-job` target on the pinned Flink image carrying the job jar and a checkpoint directory owned by `flink`. Caches (pip, Maven) live in named volumes.
+2. `compose.yaml` with the KTD2 services, profiles, limits, per-service users, health checks, labels on services, volumes and networks, and named volumes for Kafka data, PostgreSQL data (mounted at `/var/lib/postgresql`), Flink checkpoints and Prometheus data.
+3. `scripts/docker_facts.sh` (host) writes `docker compose config --format json`, `docker inspect` limits and users, and image digests to a JSON file; `scripts/check_compose.py` (in `dev`) reads that file and fails on a missing label, missing cap, budget overrun for any KTD2 combination, a user differing from the KTD2 table, privileged mode, host network, added capabilities, the Docker socket, or a bind mount outside the repo.
+4. Resolve every image to a digest and record it in the decision file with the date.
+
+**Execution note:** mostly configuration; prove it with smoke checks and a negative control for the compose checker rather than unit coverage alone.
+
+**Test scenarios:**
+- `check_compose` passes on the real `compose.yaml`.
+- Negative controls: a copy with one service unlabelled, one with `privileged: true`, one mounting `/var/run/docker.sock`, and one whose limits exceed the budget each fail with the specific reason.
+- `docker compose --profile core up` reaches healthy Kafka, PostgreSQL, JobManager and TaskManager; the host-collected `docker inspect` facts show the configured CPU and memory limits and each service's KTD2 user, and the JobManager and TaskManager can write to the checkpoint volume.
+- Inside `dev`, `setlocale` succeeds for both installed locales, Python reports UTC, and `SHOW TimeZone` on PostgreSQL returns UTC.
+
+**Verification:** the M0 evidence file records digests, limits read from running containers, measured idle RSS per service, and the passing checker plus its negative controls.
+
+### U2. Repo skeleton, Makefile and evidence tooling
+
+**Goal:** the command surface and evidence helpers every later milestone uses.
+
+**Requirements:** R39, R41; KTD13, KTD14, KTD16.
+
+**Dependencies:** U1.
+
+**Files:** `Makefile`, `README.md`, `.gitattributes`, `pyproject.toml`, `requirements.lock`, `flink/pom.xml`, `scripts/run_exclusive.sh`, `scripts/scenario.sh`, `scripts/evidence.py`, `tests/infra/test_evidence.py`, `docs/evidence/README.md`.
+
+**Approach:**
+1. Makefile targets that wrap `docker compose run --rm dev ...` through interpreters: `ci`, `check-compose`, `test-py`, `test-java`, `up`, `down` (with `-v`), and stubs for `dbt-build`, `test-dashboard`, `slo-run`, for `demo`, `verify`, `scenario`, `analytics-demo`, `warehouse-run`, `warehouse-backfill`, `benchmark-query` that print "not yet implemented" and exit non-zero until their milestone lands.
+2. `run_exclusive.sh` (host) refuses to start while another labelled `dev` container is running and redirects output to `docs/evidence/raw/<name>-<timestamp>.log`; `scenario.sh` (host) is the skeleton of the KTD13 scenario driver.
+3. `evidence.py` (in `dev`) combines the host-collected Docker facts with commit, dirty flag, fixture hashes and in-run environment assertions into a JSON header that evidence markdown embeds; it accepts only `passed`, `failed`, `unavailable` or `pending: <reason>` as statuses.
+
+**Test scenarios:**
+- `evidence.py` rejects a status outside the four allowed forms.
+- `evidence.py` fails when `LC_ALL` names a locale that `setlocale` cannot activate.
+- `run_exclusive.sh` exits non-zero when a second labelled `dev` container is running.
+- `make test-py` and `make test-java` run empty suites successfully inside `dev`.
+
+**Verification:** `make ci` runs end to end on the empty skeleton and writes an evidence header.
+
+### Milestone M1 - Contract and fixture oracle
+
+Exit criterion (doc step 1): valid, rejected and late identities and exact expected booking states are reviewable in `docs/fixtures.md`, the contract validates every fixture event to its declared outcome in both languages, and hash vectors pass in Java and Python.
+
+### U3. Envelope contract, reason codes and hash vectors
+
+**Goal:** one versioned envelope contract both languages enforce identically.
+
+**Requirements:** R2, R3, R42; KTD4.
+
+**Dependencies:** U2.
+
+**Files:** `contracts/booking-envelope/v1.schema.json`, `contracts/reason-codes.json`, `contracts/currencies.json`, `contracts/vectors/canonical-hash.json`, `contracts/vectors/schema-cases.json`, `producer/canonical.py`, `producer/contract.py`, `flink/src/main/java/.../contract/` (canonicaliser and validator), `tests/python/test_contract.py`, `flink/src/test/java/.../contract/ContractVectorsTest.java`.
+
+**Approach:**
+1. JSON Schema 2020-12 for envelope v1 with the R2 fields, the KTD4 timestamp pattern (lookaheads written with `[\s\S]` and a control-character rejection, per the KW pattern learning) and the amount cap.
+2. Reason-code and currency files are data the database function, both validators and the fixtures read.
+3. Vectors cover: key ordering, nested objects, Unicode escapes and a lone surrogate (rejected), integers at 2^53-1, a reformatted timestamp (rejected, not re-hashed), and the `business_hash` exclusion of `event_id` and `emitted_at`.
+
+**Execution note:** test-first; write the vectors before either implementation.
+
+**Test scenarios:**
+- Each vector produces the recorded `envelope_hash` and `business_hash` in Python and in Java.
+- An envelope with `+00:00` instead of `Z`, or five fractional digits, is rejected as `invalid_contract` by both validators.
+- `amount_minor` of 2^53 is rejected; 2^53-1 is accepted.
+- An unknown `schema_version` is rejected as `unknown_schema_version` before payload validation.
+- `booking_cancelled` with `status: confirmed` is rejected as `status_type_mismatch`.
+
+**Verification:** both suites pass on the same vector file, and its hash is recorded.
+
+### U4. Scenario fixtures and independent oracle
+
+**Goal:** hand-authored scenarios and expected outcomes that every later test compares against.
+
+**Requirements:** R4, R5, R18-R20, R22; KTD15; AE1-AE4, AE6, AE7, AE10, AE11.
+
+**Dependencies:** U3.
+
+**Files:** `scenarios/*.yaml` (duplicate, reorder, conflict, tombstone, uncancel, late, crash, replay, mixed-currency, fee-reversal, scd-boundary, retro-correction, date-region-move, missing-parent), `scenarios/config/default.yaml`, `booking-analytics/fixtures/dimensions/*.yaml`, `booking-analytics/fixtures/fees/*.yaml`, `booking-analytics/fixtures/expected/*.json`, `scripts/fixture_hash.py`, `tests/python/test_fixtures.py`, `docs/fixtures.md`.
+
+**Approach:**
+1. Each scenario lists ordered emissions (with partition key, event time and any deliberate duplicates) and an expected section: accepted event IDs, rejections with reason, late identities, final booking rows, and for analytics scenarios the expected fact keys, dimension assignments, mart rows and metric values.
+2. Boundary fixtures include: `booked_at` equal to `valid_from`, `booked_at` before the first version, a same-`valid_from` correction with a higher revision, a reversal before its parent, two reversals crossing 100 %, a booking whose date and region move, a late event that is also `restore_after_delete`, and a cancel followed by an un-cancel.
+3. `docs/fixtures.md` renders the expected tables for human review.
+
+**Test scenarios:**
+- Every scenario event validates to its declared accept or reject outcome (U3 validators), and the declared sets are disjoint and complete.
+- Expected booking rows are consistent with the declared accepted events (a structural check, not a recomputation of the rules).
+- Every declared `event_id_conflict` or `revision_conflict` pair shares its partition key (`booking_id`), so first-committed-wins is deterministic on the stream; a cross-booking `event_id` reuse is covered only by a U5 function test.
+- Fixture hashes are stable across two runs under different locales and time zones.
+
+**Verification:** `docs/fixtures.md` and fixture hashes are committed and referenced in the M1 evidence.
+
+### Milestone M2 - Replay-safe ingestion
+
+Exit criterion (doc step 2): duplicate, reordering, conflict, tombstone and un-cancel scenarios pass through both the loader and the stream, with identical ledger, rejection and state digests, and role permissions are enforced.
+
+### U5. Database schemas, roles and ingestion function
+
+**Goal:** the KTD8 schemas and the single KTD3 ingestion routine.
+
+**Requirements:** R3, R5-R8, R14, R42; KTD3, KTD5, KTD8.
+
+**Dependencies:** U2, U3.
+
+**Files:** `database/migrations/0001_roles_schemas.sql`, `database/migrations/0002_ingest.sql`, `database/migrations/0003_source.sql`, `database/migrations/0004_ops.sql`, `database/migrate.py`, `tests/db/test_ingest_function.py`, `tests/db/test_roles.py`, `tests/db/test_append_only.py`.
+
+**Approach:**
+1. Ledger, current state, rejections, attempts, late route and provisional windows in `ingest`; append-only `source` tables; run metadata tables in `ops` (filled in U13).
+2. The ingestion function locks the booking's current-state row (or the booking key through an advisory transaction lock when no row exists) before deciding, so concurrent applications of the same booking serialise in one order.
+3. Grants per KTD8; append-only triggers on ledger, rejections, attempts and `source`.
+
+**Execution note:** test-first against the real PostgreSQL service.
+
+**Test scenarios:**
+- Covers AE1. Version 3 then version 2: both in the ledger, state at 3.
+- Covers AE2. Same `event_id`, different `envelope_hash`: original untouched, one `event_id_conflict` rejection.
+- Covers AE3. Tombstone at 4, then 5 rejected `restore_after_delete`, then 2 accepted to the ledger with state still deleted.
+- Covers AE11. Cancelled 2, confirmed 3, older 1: state confirmed.
+- Same revision, same business content, new `event_id`: `revision_duplicate`, both identities recorded.
+- Re-applying any of the above inputs a second time changes no ledger, state or rejection row and appends one attempt row per call.
+- Two concurrent transactions applying different revisions of one booking (driven by a lock-holder connection, not a race) end with the greater revision current.
+- `dashboard_reader` cannot select from `ingest`; `ingest_writer` cannot update the ledger; UPDATE on an append-only table raises.
+
+**Verification:** the function suite passes and its outcome table is saved as M2 evidence.
+
+### U6. Producer and fixture loader
+
+**Goal:** a seeded producer that replays scenarios to Kafka and a loader that applies the same inputs directly.
+
+**Requirements:** R4, R14; KTD3, KTD15.
+
+**Dependencies:** U4, U5.
+
+**Files:** `producer/produce.py`, `producer/generator.py`, `loader/load.py`, `tests/python/test_producer.py`, `tests/integration/test_loader_vs_stream.py` (completed in U7).
+
+**Approach:**
+1. The producer keys by `booking_id`, preserves `event_id` and `emitted_at` on deliberate re-sends, writes its emission manifest with final emission time, and uses idempotent delivery with `acks=all`.
+2. The loader validates and hashes in Python, then calls the ingestion function per event in emission order, and appends dimension and fee fixtures to `source`.
+3. The generator produces seeded volume with a recorded seed and hash.
+
+**Test scenarios:**
+- The same seed produces byte-identical emission files.
+- Loading each M1 scenario yields exactly the expected ledger, rejections and state.
+- Loading a scenario twice changes nothing on the second pass.
+
+**Verification:** loader results for all ingestion scenarios match the oracle.
+
+### U7. Flink job: validation, ledger sink, windows, late route
+
+**Goal:** the streaming path of F1.
+
+**Requirements:** R1, R5-R10; KTD6; F1; AE4 (late route part).
+
+**Dependencies:** U5, U6.
+
+**Files:** `flink/src/main/java/.../BookingJob.java`, `.../sink/LedgerSink.java`, `.../windows/ActivityWindows.java`, `.../late/LateRouteSink.java`, `flink/src/test/java/...` (MiniCluster tests), `tests/integration/test_stream_scenarios.py`, `tests/integration/test_loader_vs_stream.py`.
+
+**Approach:**
+1. Validation and hashing reuse the U3 Java contract code; invalid events go to the sink as rejections, never dropped.
+2. The ledger sink calls the U5 function, one transaction per event, flushing before each checkpoint; transient errors retry with bounded backoff inside the writer.
+3. Window and late-route sinks write provisional results with upsert and insert-once semantics.
+4. Watermark, lateness, idleness, partition count and parallelism come from the scenario config and are logged at job start.
+5. In the late scenario the producer advances event time on all three partitions and waits until the target provisional window row is in PostgreSQL before emitting the late event, so late classification does not depend on partition interleaving.
+
+**Test scenarios:**
+- MiniCluster: an in-memory source with an event behind the watermark by more than 30 s goes to the late output, and an event 20 s late updates its window.
+- Each ingestion scenario through Kafka and Flink matches the oracle.
+- Covers AE4 (partial). The late scenario's late identity appears in the late route and in the ledger, and not in its provisional window.
+- `test_loader_vs_stream`: the same scenario through the loader and through the stream gives identical ledger, rejection and state digests.
+
+**Verification:** M2 evidence lists each scenario with digests from both paths.
+
+### Milestone M3 - Recovery
+
+Exit criterion (doc step 3): after a TaskManager crash between commit and checkpoint, a JobManager restart, a database outage and a full replay, the final ledger and state equal the oracle, and the attempt log shows the replayed events were re-applied as no-ops.
+
+### U8. Checkpoint recovery, crash, outage and replay
+
+**Goal:** demonstrate F2 with evidence that the failure actually happened.
+
+**Requirements:** R11-R13; KTD5, KTD7; F2; AE5.
+
+**Dependencies:** U7.
+
+**Files:** `flink/src/main/java/.../sink/FaultInjection.java`, `flink/src/main/java/.../ReplayMode.java`, `scripts/scenario.sh`, `scenarios/crash-before-checkpoint.yaml`, `scenarios/jobmanager-restart.yaml`, `scenarios/db-outage.yaml`, `scenarios/replay.yaml`, `producer/scenario.py`, `tests/scenarios/test_recovery.py`, `docs/runbooks/ingestion-recovery.md`.
+
+**Approach:** every container stop and start below is a phase of the host-side `scripts/scenario.sh`; assertions run through `docker compose run --rm dev`.
+1. Crash scenario: a 60 s checkpoint interval and `fault.halt-after-commits` set so the halt lands after a completed checkpoint and before the next one; the test reads the last completed checkpoint ID from the JobManager REST API before and after.
+2. JobManager scenario: stop and start the JobManager container; the job starts fresh from committed offsets (KTD7) and converges through idempotent ingestion.
+3. Outage scenario: stop PostgreSQL mid-stream, observe sink retries and backpressure through Flink metrics and logs, then restart it.
+4. Replay: `make scenario SCENARIO=replay` creates a replay record (start and stop offsets per partition, contract version, input manifest, expected boundary), stops the live job, runs the bounded replay mode of KTD7 to completion, restarts the live job, and marks the record complete only when ledger and state checks pass; the mart check is added in U15.
+
+**Test scenarios:**
+- Covers AE5. After the halt and automatic TaskManager restart, tables equal the oracle, the attempt log records exactly one injected halt, and it has at least as many `noop_retry` outcomes as events committed after the last completed checkpoint, under a new job attempt ID.
+- Negative control: with the fault disabled the no-op count is zero, which proves the assertion can fail.
+- After a JobManager restart, ledger, state and rejections equal the oracle and the attempt log shows `noop_retry` outcomes for events re-read from the committed offsets.
+- Database outage: no event is missing from ledger or rejections after recovery, the sink retry counter rose during the outage, and the source task's `backPressuredTimeMsPerSecond` rose with it.
+- Full replay of the whole topic leaves ledger, current state and rejections unchanged; only the attempt log grows. Late-route and provisional-window tables are excluded from this assertion because late classification is not deterministic across restarts.
+
+**Verification:** M3 evidence records checkpoint IDs, offsets, attempt counts and digests per scenario.
+
+### Milestone M4 - Historical analytics models
+
+Exit criterion (doc step 4): SCD boundary, retroactive correction, missing-parent, fee reference, reversal and over-reversal, and multi-fee fan-out tests pass against the oracle in a full build.
+
+### U9. dbt staging, dimension history and facts
+
+**Goal:** staging, SCD2 dimensions and the three facts for one run in full mode.
+
+**Requirements:** R15-R20, R23; KTD9.
+
+**Dependencies:** U5, U6.
+
+**Files:** `booking-analytics/dbt/dbt_project.yml`, `booking-analytics/dbt/profiles/profiles.yml`, `booking-analytics/dbt/models/staging/*.sql`, `booking-analytics/dbt/models/history/dim_customer_history.sql`, `.../dim_property_history.sql`, `booking-analytics/dbt/models/facts/fct_booking_event.sql`, `.../fct_booking.sql`, `.../fct_booking_fee.sql`, `.../unresolved_keys.sql`, `.../fee_rejection.sql`, `booking-analytics/dbt/models/schema.yml`, `booking-analytics/dbt/tests/*.sql`.
+
+**Approach:**
+1. Staging reads inputs through the run's manifest tables only; until U13 exists, a test helper seals a manifest the same way.
+2. Dimension intervals come from the latest revision per `(key, valid_from)`, ending at the next `valid_from` or the sentinel; matching is `valid_from <= t < valid_to`.
+3. `fct_booking` takes the highest ledger revision per booking within the manifest; facts resolve dimensions at `booked_at` and fees at `effective_at` through the fee's own property key; misses go to `unresolved_keys` with an unknown member.
+4. Reversal staging and over-reversal follow commit order (KTD9) and write `fee_rejection`.
+5. Date bucketing uses UTC explicitly.
+
+**Test scenarios:**
+- `booked_at` exactly at a boundary resolves to the newer version; before the first version resolves to unknown with an unresolved key.
+- A same-`valid_from` correction with a higher revision replaces the interval and reassigns the affected bookings.
+- Interval tests: no overlaps per key, exactly one match at sampled as-of times, sentinel end on the current row.
+- A reversal before its parent is staged, then applied once the parent is in the manifest.
+- With reversals of 30 then 80 against 100, the 80 is rejected `over_reversal` and the net fee is 70.
+- A reversal in a different currency is rejected `reversal_mismatch`.
+- A booking with three fees keeps its booking amount once in `fct_booking`.
+- A deleted booking keeps its tombstone row with status `deleted`.
+
+**Verification:** `dbt build` in full mode passes all schema and singular tests on every analytics scenario.
+
+### U10. Marts and model verification against the oracle
+
+**Goal:** both daily marts and a comparison harness against the hand-written expectations.
+
+**Requirements:** R15, R22, R23; KTD9, KTD15; AE7, AE10.
+
+**Dependencies:** U9.
+
+**Files:** `booking-analytics/dbt/models/marts/mart_booking_daily.sql`, `.../mart_fee_daily.sql`, `tests/analytics/test_models_vs_oracle.py`, `tests/analytics/compare.py`.
+
+**Approach:**
+1. Booking and fee aggregates are computed separately at their grains, keyed by UTC date, historical region and currency.
+2. The harness loads a scenario, seals a manifest, runs a full build and compares exact keys, assignments, counts and integer sums with the expected JSON.
+
+**Test scenarios:**
+- Covers AE7. A retroactive region move changes both the old and new region groups exactly as expected.
+- Covers AE10. EUR and JPY rows stay separate on the same day, and JPY minor units are whole yen.
+- A booking whose `booked_at` date changes moves between date groups.
+- Cancelled bookings count in bookings and not in active value; deleted bookings count in neither.
+
+**Verification:** every analytics scenario matches its oracle; the comparison output is saved as M4 evidence.
+
+### Milestone M5 - Metrics and business dashboard
+
+Exit criterion (doc step 5): for every analytics scenario and filter combination in the test matrix, dashboard values equal direct metric SQL and the oracle, including empty denominators, cancellation, reversal and multiple currencies.
+
+### U11. Metric SQL
+
+**Goal:** the four metric definitions as single SQL files.
+
+**Requirements:** R21-R23; KTD11.
+
+**Dependencies:** U10.
+
+**Files:** `booking-analytics/sql/metrics/bookings.sql`, `cancellation_rate.sql`, `active_booking_value.sql`, `net_fee_revenue.sql`, `daily_trend_booking.sql`, `daily_trend_fee.sql`, `detail.sql`, `booking-analytics/metrics.py`, `tests/analytics/test_metrics.py`.
+
+**Approach:** metrics read only `published` views and take `run_id`, a half-open date range, regions and a currency; `metrics.py` is the one loader both the dashboard and tests use.
+
+**Test scenarios:**
+- Each metric equals the oracle for each analytics scenario at single-day and multi-day ranges.
+- Covers AE9. A cohort with no bookings returns NULL cancellation rate and zero bookings.
+- Multi-region cancellation rate equals the ratio of sums, not the mean of ratios.
+- A run ID that is not a validated generation returns no rows.
+
+**Verification:** metric results per scenario are saved as M5 evidence.
+
+### U12. Streamlit business dashboard
+
+**Goal:** the R24 dashboard on the published run.
+
+**Requirements:** R24, R25; KTD11; F4; AE9, AE10.
+
+**Dependencies:** U11.
+
+**Files:** `booking-analytics/dashboard/app.py`, `booking-analytics/dashboard/views.py`, `tests/dashboard/test_app.py`.
+
+**Approach:**
+1. Read the pointer once at the top of each script run and pass that run ID everywhere.
+2. Filters: UTC date range, region multi-select including `Unknown`, required single currency from the currency table.
+3. Labels for booking-date and fee-effective-date series, unknown values, run ID, source cutoff and status; explicit empty states for an empty denominator and for no published generation.
+4. Connects as `dashboard_reader`.
+
+**Test scenarios:**
+- AppTest: for each analytics scenario and a fixed filter set, the rendered card values equal `metrics.py` results for the same run.
+- Covers AE10. Selecting JPY shows only JPY with no decimals.
+- Covers AE9. An empty cohort shows the empty-state label instead of 0 %.
+- With no published generation, the app shows the no-generation state and no cards.
+- Moving the pointer from inside one AppTest script run, through an instrumented hook after the first metric query, still leaves every query in that run on the run ID read at the top (query log).
+
+**Verification:** AppTest suite passes; a screenshot is attached to the evidence as a supplement only.
+
+### Milestone M6 - Scheduled warehouse operations
+
+Exit criterion (doc step 6): failure between facts and marts publishes nothing, overlapping runs record skips with one writer, and incremental, unchanged retry, interval backfill and full rebuild produce identical logical outputs over one manifest, including old-date corrections.
+
+### U13. Run metadata, lock, manifest and full-mode runs
+
+**Goal:** the run lifecycle up to a published full-mode generation.
+
+**Requirements:** R26-R29; KTD9, KTD10; F3; AE8.
+
+**Dependencies:** U10.
+
+**Files:** `warehouse-runner/runner/lock.py`, `.../manifest.py`, `.../stages.py`, `.../publish.py`, `.../cli.py`, `database/migrations/0005_runs.sql`, `database/migrations/0006_published_views.sql`, `tests/runner/test_lock.py`, `tests/runner/test_manifest.py`, `tests/runner/test_publish.py`.
+
+**Approach:**
+1. Advisory lock on a dedicated connection; manifest sealed in REPEATABLE READ with sorted keys and hash; stages recorded with start, end, attempt, input hash, error category and publication status.
+2. Validation runs dbt tests plus reconciliation checks (fixture mode: `fct_booking` equals current state for the manifest's bookings).
+3. Publication is the KTD10 compare-and-swap; `published` views expose validated generations only.
+
+**Test scenarios:**
+- Covers AE8. With a lock-holder connection holding the lock, a tick records `skipped` and starts no dbt process.
+- Retrying a run reuses its sealed manifest even after new ledger rows arrive.
+- An injected failure in the mart stage leaves the prior pointer and no `published` rows for the failed run.
+- Publication with a moved pointer ends `superseded`.
+- A manifest equal to the base records `no_change` and no generation.
+
+**Verification:** runner suites pass; stage logs for each scenario are saved.
+
+### U14. Incremental, backfill, publication, rollback and recovery
+
+**Goal:** the incremental and backfill modes and the recovery paths of KTD10.
+
+**Requirements:** R29-R33; KTD9, KTD10; AE6, AE7, AE12.
+
+**Dependencies:** U13.
+
+**Files:** `warehouse-runner/runner/affected.py`, `.../backfill.py`, `.../rollback.py`, `.../retry.py`, `.../prune.py`, `booking-analytics/dbt/macros/carry_forward.sql`, `tests/runner/test_equivalence.py`, `tests/runner/test_retry_abandon.py`, `tests/runner/test_rollback_prune.py`.
+
+**Approach:**
+1. Affected-set computation per KTD9, including both old and new date/region groups and reversals whose parent changed.
+2. Backfill over the published manifest with half-open UTC date bounds; non-midnight bounds are rejected.
+3. Transient retry up to three attempts with bounded backoff under the same run ID; abandoned runs marked failed on start per KTD10.
+4. Rollback with a publication hold, and pruning, under the lock; pruning refuses any referenced generation.
+
+**Test scenarios:**
+- `test_equivalence`: for each analytics scenario split into two ingestion batches, incremental, unchanged retry, backfill and full rebuild outputs are identical on logical keys, ignoring execution metadata.
+- Covers AE12. Backfill keeps the published manifest hash and matches a full rebuild of it.
+- Backfill over a deliberately perturbed base (published from a test-only model variant): rows inside `[FROM, TO)` and their dependency closure equal a full rebuild, and rows outside the interval are byte-identical to the perturbed base. This proves the backfill recomputes the interval and preserves the rest.
+- Live-mode equivalence: a base published with an unresolved fee and a staged reversal, followed by a batch delivering the parent booking and a second reversal, gives the same incremental and full-rebuild outputs.
+- Covers AE6. A missing fee parent in a fixture run ends `blocked_unresolved` and the prior generation stays published.
+- An injected transient error (terminated connection) after the facts stage committed succeeds on attempt 2; the attempt count is recorded and row counts per model equal a single-attempt run.
+- An injected contract error fails at once with no retry.
+- A runner killed mid-build marks that run `failed/abandoned` on restart, keeps its manifest, and the next tick publishes a fresh run.
+- Rollback to a retained generation records the rollback, and the next scheduled tick records `skipped` with reason `held` and leaves the pointer; clearing the hold lets the following tick publish.
+- Pruning refuses the published, base and recently published generations.
+
+**Verification:** the equivalence matrix is saved as M6 evidence with checksums per mode.
+
+### U15. Scheduled service, freshness gates and dashboard status
+
+**Goal:** the 60-second scheduled service, live freshness gating and the dashboard's status inputs.
+
+**Requirements:** R10, R11, R26, R34; KTD10; AE4.
+
+**Dependencies:** U12, U14.
+
+**Files:** `warehouse-runner/runner/schedule.py`, `.../freshness.py`, `database/migrations/0007_reconciliation_view.sql`, `booking-analytics/dashboard/status.py`, `tests/runner/test_schedule.py`, `tests/scenarios/test_late_reconciliation.py`.
+
+**Approach:**
+1. Fixed-rate minute-aligned scheduler with one `skipped` row per missed tick.
+2. Live mode applies the source-freshness gate at capture (`blocked_stale`, KTD10); fixture and backfill modes check manifest completeness instead and are labelled closed-input.
+3. The late reconciliation view and the replay record's mart check close here.
+4. The dashboard status shows run ID, cutoff, mode, age and block reason.
+
+**Test scenarios:**
+- With a controlled clock and no new events, the next live tick records `blocked_stale` rather than `no_change`, the pointer stays, and the dashboard age keeps rising.
+- Covers AE4. After a published run includes the late event, its reconciliation status is `reconciled` and the booking mart includes it.
+- A late event that was rejected shows `rejected`, not `pending`.
+- A fixture-mode published run shows "closed input, not live" rather than stale.
+
+**Verification:** a live scheduled run over a short producer stream and the replay mart check are recorded in M6 evidence.
+
+### Milestone M7 - Operations, SLOs, measurement and release
+
+Exit criterion (doc step 7): Grafana shows lag, checkpoints, retries, reconciliation backlog and SLOs; a full 30-minute reference run and the query experiment publish raw observations, calculations and limitations; a clean clone passes `make demo` and `make verify`.
+
+### U16. Prometheus and Grafana operations view
+
+**Goal:** the R36 operations dashboard.
+
+**Requirements:** R36; KTD12.
+
+**Dependencies:** U8, U15.
+
+**Files:** `monitoring/prometheus.yml`, `monitoring/grafana/provisioning/datasources/prometheus.yaml`, `monitoring/grafana/provisioning/dashboards/provider.yaml`, `monitoring/grafana/dashboards/operations.json`, `warehouse-runner/runner/metrics.py`, `tests/infra/test_monitoring.py`.
+
+**Approach:** checks run from the `probe` service in the KTD2 **m7** combination; scrape the JobManager, TaskManager, runner and sampler; provision a pinned datasource UID; panels for consumer lag, checkpoint duration and failures, sink retries, runner outcomes, reconciliation backlog and SLO status.
+
+**Test scenarios:**
+- Every Prometheus target is `up` with the ops profile running.
+- Each panel's query returns a non-empty series during a short producer run (queried through the Grafana API).
+- Driven by the late scenario, the reconciliation backlog gauge equals a nonzero SQL count of `pending` late events before the next publication and zero after the run that reconciles them.
+
+**Verification:** target status and panel query results saved; a screenshot attached as a supplement.
+
+### U17. SLO sampler, evaluator and 30-minute reference run
+
+**Goal:** the R35 indicators and the R37 reference run.
+
+**Requirements:** R35, R37; KTD12, KTD14.
+
+**Dependencies:** U15, U16.
+
+**Files:** `quality/sampler.py`, `quality/evaluator.py`, `quality/indicators.sql`, `scenarios/reference-30min.yaml`, `tests/quality/test_evaluator.py`, `docs/evidence/m7-reference-run.md`.
+
+**Approach:**
+1. The sampler runs as a second process in the `warehouse-runner` container (KTD2) and records scheduled and actual times, source freshness and analytical freshness each minute; the evaluator computes 29/30 results, missed samples, rolling alerts, completeness, uniqueness and referential integrity, sharing SQL with the dashboard status.
+2. The observation window and exclusions are frozen and hashed before the first sample.
+3. The reference run is 30 minutes of 5 events/s with one declared injected pause; results are reported as observed, pass or fail.
+
+**Test scenarios:**
+- Controlled-clock simulations (labelled as simulations): 30 good samples pass; one missing sample still passes; two bad samples fail; an empty ledger is bad; a pause inside the window counts against the objective.
+- A rebuild of old input does not raise analytical freshness.
+- Completeness flags a deliberately withheld eligible event and ignores declared invalid ones.
+
+**Verification:** the reference-run evidence holds raw samples, the calculation, the result and its limitations; a shorter smoke run, if any, is labelled as such.
+
+### U18. Query benchmark experiment
+
+**Goal:** the R38 before/after experiment.
+
+**Requirements:** R38; KTD11, KTD15.
+
+**Dependencies:** U15.
+
+**Files:** `scripts/benchmark_query.py`, `scenarios/benchmark.yaml`, `database/migrations/0008_benchmark_index.sql` (applied only by the experiment), `docs/evidence/m7-query-benchmark.md`.
+
+**Approach:** load the seeded 500,000-event dataset, run the filtered booking query and the fee trend query from the metric SQL with fixed parameters for repeated cold and warm runs, then apply one index or pre-aggregation change and repeat; record plans with buffers, sizes, checksums, host load and timing distributions.
+
+**Test scenarios:**
+- Result checksums before and after the change are identical.
+- The script refuses to report when the dataset hash differs from the recorded one.
+
+**Verification:** the evidence file reports observed changes without a preselected improvement claim and without cost translation.
+
+### U19. Release documentation and clean-checkout verification
+
+**Goal:** a clean clone runs the documented path and the release checklist maps to evidence.
+
+**Requirements:** R39-R41; Success Criteria.
+
+**Dependencies:** U16, U17, U18.
+
+**Files:** `README.md`, `docs/runbooks/ingestion-recovery.md`, `docs/runbooks/warehouse-operations.md`, `docs/runbooks/teardown-and-retention.md`, `docs/decisions/0002-autonomous-decisions.md`, `docs/evidence/release-checklist.md`, `Makefile`.
+
+**Approach:**
+1. README states status, problem, scope, prerequisites, tested versions, commands, service addresses, resources, retained data and teardown.
+2. `make demo` and `make verify` are completed; `make verify` runs the deterministic suites and scenario matrix through `run_exclusive.sh`, after stopping the analytics and ops profiles.
+3. The release checklist maps each doc item and test-matrix row to evidence or to `pending: <reason>` (BigQuery, hosted CI).
+
+**Test scenarios:**
+- From a fresh clone in a scratch directory, `make demo` reaches healthy services and a published generation, and `make verify` passes.
+- A checklist test fails when any row lacks an evidence link or uses a status outside the allowed four.
+
+**Verification:** release checklist committed with links; clean-clone run log saved.
+
+---
+
+## Verification Contract
+
+| Gate | Command (from the repo root) | Applies to | Evidence |
+|---|---|---|---|
+| Compose rules | `make check-compose` (runs `scripts/check_compose.py` plus negative controls) | every milestone | `docs/evidence/m<N>.md` |
+| Python unit and DB | `make test-py` | M1 onward | same |
+| Java unit and MiniCluster | `make test-java` | M1 onward | same |
+| dbt build and tests | `make dbt-build MODE=full` | M4 onward | same |
+| Scenario matrix | `make scenario SCENARIO=<name>` and `make verify` | M2 onward | raw logs under `docs/evidence/raw/` |
+| Dashboard | `make test-dashboard` (Streamlit AppTest) | M5 onward | same |
+| Local CI | `make ci` (all of the above for completed milestones) | every milestone | evidence header with digests and conditions |
+| Reference run | `make slo-run` (30 minutes) | M7 | `docs/evidence/m7-reference-run.md` |
+| Query experiment | `make benchmark-query QUERY=booking_by_region` and `QUERY=fee_trend` | M7 | `docs/evidence/m7-query-benchmark.md` |
+
+All commands run through `docker compose run --rm dev` or the compose services, one runner at a time (KTD13). A gate that did not run is recorded `pending: <reason>`. BigQuery and hosted CI are `pending` for this release.
+
+## Definition of Done
+
+- Global: every R in the Product Contract is covered by a unit and by passing evidence, or recorded as pending with a reason; the doc's test-matrix rows each map to a passing scenario or a documented manual command; `make ci` passes from a clean clone; container limits stay inside the KTD2 budget as read from running containers; the docs mirror is synced and `DC/STATUS.md` is updated; no abandoned-attempt code, disabled tests or dead scripts remain in the diff.
+- M0: U1 and U2 verifications hold; `docs/evidence/m0.md` exists.
+- M1: U3 and U4 verifications hold; fixture hashes are recorded.
+- M2: U5-U7 verifications hold; loader and stream digests match for every ingestion scenario.
+- M3: U8 verification holds, including the negative control.
+- M4: U9 and U10 verifications hold.
+- M5: U11 and U12 verifications hold.
+- M6: U13-U15 verifications hold; the equivalence matrix is saved.
+- M7: U16-U19 verifications hold; the 30-minute run and the query experiment are reported with their results, whether met or not.

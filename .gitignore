@@ -1,0 +1,5 @@
+docs/evidence/raw/
+__pycache__/
+.pytest_cache/
+target/
+.venv/
