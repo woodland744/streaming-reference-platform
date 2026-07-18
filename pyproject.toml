@@ -1,0 +1,9 @@
+[project]
+name = "streaming-reference-platform"
+version = "0.1.0"
+requires-python = "==3.12.*"
+# Dependencies are pinned in requirements.in and hash-locked in requirements.lock.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

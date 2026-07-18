@@ -1,0 +1,60 @@
+# streaming-reference-platform
+
+A local booking data path on Kafka, a Java Flink job and PostgreSQL, with dbt-built history,
+a Streamlit business dashboard and scheduled warehouse runs. The plan is
+`docs/plans/2026-10-12-0436-feat-streaming-reference-platform-plan.md`; this README grows
+with each milestone (U19 completes it).
+
+## Prerequisites
+
+Docker with Compose v2, GNU make and git. Everything else (Python 3.12, Temurin 17, Maven,
+dbt, psql) runs in containers built from `Dockerfile`; image pins are listed in
+`docs/decisions/0001-toolchain-pins.md`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make build` | Build the `python-runtime`, `dev` and `flink-job` images |
+| `make up` | Start the demo combination (core, analytics, ops) and wait until healthy |
+| `make up-core` | Start Kafka, PostgreSQL and the Flink JobManager and TaskManager |
+| `make check-compose` | Collect Docker facts on the host and check labels, limits, users, isolation and budgets, including four negative controls |
+| `make test-py` / `make test-java` | Python and Java suites in `dev` |
+| `make test-host` | Host-side test of `scripts/run_exclusive.sh` |
+| `make ci` | Everything above, then an evidence header under `docs/evidence/raw/` |
+| `make down` | Stop every service and delete this project's volumes |
+
+`make demo`, `verify`, `scenario`, `analytics-demo`, `warehouse-run`, `warehouse-backfill`
+and `benchmark-query` print "not yet implemented" and exit 2 until their milestone lands.
+Commands that start `dev` refuse to run while another `dev` container of this repo is running
+and write their output to `docs/evidence/raw/<name>-<timestamp>.log`.
+
+## Services and addresses
+
+Ports are bound to 127.0.0.1 and can be moved with the variables shown.
+
+| Service | Address |
+|---|---|
+| Flink UI | http://127.0.0.1:18081 (`DC_FLINK_UI_PORT`) |
+| Dashboard | http://127.0.0.1:18501 (`DC_DASHBOARD_PORT`) |
+| Grafana | http://127.0.0.1:13000 (`DC_GRAFANA_PORT`), anonymous viewer |
+| Prometheus | http://127.0.0.1:19090 (`DC_PROMETHEUS_PORT`) |
+
+Kafka (`kafka:9092`) and PostgreSQL (`postgres:5432`) are reachable only on the compose network.
+
+## Resources
+
+Container limits per combination (`scripts/check_compose.py` enforces them; swap is capped
+at each memory limit):
+
+| Combination | Services | CPUs | Memory |
+|---|---|---|---|
+| demo | core, analytics, ops, producer | 2.90 | 5056 MiB |
+| test | core, producer, dev | 3.00 | 4800 MiB |
+| m7 | core, warehouse-runner, ops, producer, probe | 2.90 | 4928 MiB |
+
+## Teardown
+
+`make down` removes this project's containers, network and volumes (Kafka log, PostgreSQL
+data, Flink checkpoints, Prometheus data, Maven cache). Images stay; remove them with
+`docker image rm dc-streaming-reference-platform-{dev,python-runtime,flink-job}:local`.

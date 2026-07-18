@@ -1,0 +1,77 @@
+# Command surface (U2). Everything runs in containers; the host needs Docker, Compose and git.
+# Scripts are called through their interpreter because the workspace mount drops exec bits.
+
+export UID := $(shell id -u)
+export GID := $(shell id -g)
+
+COMPOSE := docker compose
+DEV := $(COMPOSE) run --rm --no-deps dev
+EXCLUSIVE := bash scripts/run_exclusive.sh
+RAW := docs/evidence/raw
+STAMP := $(shell date -u +%Y%m%dT%H%M%SZ)
+FACTS ?= $(RAW)/facts-$(STAMP)
+DEMO_PROFILES := --profile core --profile analytics --profile ops
+NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
+
+.PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
+	evidence-header ci lock scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
+	warehouse-run warehouse-backfill benchmark-query
+
+help:
+	@echo "build up up-core down check-compose test-py test-java test-host evidence-header ci lock"
+
+build:
+	$(COMPOSE) --profile '*' build
+
+# The demo combination: core, analytics and ops (2.90 CPUs, 5056 MiB of limits).
+up:
+	$(COMPOSE) $(DEMO_PROFILES) up -d --wait --wait-timeout 300
+
+up-core:
+	$(COMPOSE) --profile core up -d --wait --wait-timeout 300
+
+down:
+	$(COMPOSE) --profile '*' down -v
+
+# dev only runs beside core (the test combination), so the analytics and ops services stop first.
+stop-extras:
+	$(COMPOSE) $(DEMO_PROFILES) stop warehouse-runner dashboard prometheus grafana
+
+facts:
+	bash scripts/docker_facts.sh $(FACTS)
+
+check-compose: facts stop-extras
+	$(EXCLUSIVE) check-compose -- $(DEV) python scripts/check_compose.py --facts $(FACTS)
+
+test-py: stop-extras
+	$(EXCLUSIVE) test-py -- $(DEV) python -m pytest
+
+test-java: stop-extras
+	$(EXCLUSIVE) test-java -- $(DEV) mvn -B -f flink/pom.xml test
+
+test-host:
+	bash tests/infra/test_run_exclusive.sh
+
+evidence-header: stop-extras
+	$(EXCLUSIVE) evidence-header -- $(DEV) python scripts/evidence.py header --postgres \
+		--facts $(FACTS) --out $(RAW)/header-$(STAMP).json $(CHECKS)
+
+# Local CI (R41): each step must exit 0 before the next runs, so the header lists them as passed.
+ci: stop-extras up-core
+	$(MAKE) check-compose FACTS=$(FACTS)
+	$(MAKE) test-py
+	$(MAKE) test-java
+	$(MAKE) test-host
+	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
+		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed"
+
+lock:
+	$(COMPOSE) run --rm --no-deps -e HOME=/tmp dev sh -c 'pip install -q --user uv==0.13.0 && \
+		/tmp/.local/bin/uv pip compile --quiet --generate-hashes --python-version 3.12 \
+		--python-platform x86_64-unknown-linux-gnu --no-header -o requirements.lock requirements.in'
+
+scenario:
+	bash scripts/scenario.sh $(SCENARIO)
+
+dbt-build test-dashboard slo-run demo verify analytics-demo warehouse-run warehouse-backfill benchmark-query:
+	$(NOT_YET)
