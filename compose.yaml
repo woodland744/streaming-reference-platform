@@ -1,0 +1,286 @@
+name: dc-streaming-reference-platform
+
+# Budget (KTD2): every allowed combination stays within 3 CPUs and 5 GiB of limits.
+# Swap is capped at the memory limit, so a limit cannot spill into host swap.
+#   demo = core + analytics + ops + producer          2.90 CPUs, 5056 MiB
+#   test = core + producer + dev                      3.00 CPUs, 4800 MiB
+#   m7   = core + warehouse-runner + ops + producer + probe (dashboard stopped)
+# scripts/check_compose.py enforces the limits, users, labels and isolation rules.
+
+x-labels: &labels
+  jobs.team: dc
+  jobs.repo: streaming-reference-platform
+
+x-python: &python
+  build:
+    context: .
+    target: python-runtime
+    args:
+      UID: "${UID:-1000}"
+      GID: "${GID:-1000}"
+    labels: *labels
+  image: dc-streaming-reference-platform-python-runtime:local
+  user: "${UID:-1000}:${GID:-1000}"
+  init: true
+  working_dir: /workspace
+  labels: *labels
+  environment:
+    TZ: UTC
+  volumes:
+    - .:/workspace:ro
+
+x-flink: &flink
+  build:
+    context: .
+    target: flink-job
+    labels: *labels
+  image: dc-streaming-reference-platform-flink-job:local
+  user: flink
+  labels: *labels
+  environment:
+    TZ: UTC
+    JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
+  volumes:
+    - flink-checkpoints:/opt/flink/checkpoints
+
+services:
+  kafka:
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
+    profiles: [core]
+    user: "${UID:-1000}:${GID:-1000}"
+    cpus: 0.40
+    mem_limit: 768m
+    memswap_limit: 768m
+    labels: *labels
+    environment:
+      TZ: UTC
+      CLUSTER_ID: dc-srp-kraft-cluster-01
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms384m -Xmx384m
+    volumes:
+      # Mounted at the image's appuser-owned directory so the volume inherits that owner.
+      - kafka-data:/var/lib/kafka
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  postgres:
+    image: postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+    profiles: [core]
+    user: postgres
+    cpus: 0.50
+    mem_limit: 384m
+    memswap_limit: 384m
+    labels: *labels
+    environment:
+      TZ: UTC
+      POSTGRES_DB: booking
+      POSTGRES_USER: postgres
+      # Local-only bootstrap credential; the port is never published.
+      POSTGRES_PASSWORD: postgres-local
+    command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "booking"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  flink-jobmanager:
+    <<: *flink
+    profiles: [core]
+    command: jobmanager
+    cpus: 0.30
+    mem_limit: 896m
+    memswap_limit: 896m
+    ports:
+      - "127.0.0.1:${DC_FLINK_UI_PORT:-18081}:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/overview"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  flink-taskmanager:
+    <<: *flink
+    profiles: [core]
+    command: taskmanager
+    restart: on-failure
+    cpus: 0.60
+    mem_limit: 1216m
+    memswap_limit: 1216m
+    depends_on:
+      flink-jobmanager:
+        condition: service_healthy
+    healthcheck:
+      # Healthy once this TaskManager has registered with the JobManager.
+      test: ["CMD-SHELL", "curl -fsS http://flink-jobmanager:8081/taskmanagers | grep -q '\"id\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  warehouse-runner:
+    <<: *python
+    profiles: [analytics]
+    cpus: 0.40
+    mem_limit: 512m
+    memswap_limit: 512m
+    # M0 placeholder: loads the runner's dependencies and idles. U13 replaces it.
+    command: ["python", "-c", "import signal, dbt.version, psycopg, prometheus_client; signal.pause()"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import psycopg"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  dashboard:
+    <<: *python
+    profiles: [analytics]
+    cpus: 0.20
+    mem_limit: 384m
+    memswap_limit: 384m
+    command:
+      - streamlit
+      - run
+      - booking-analytics/dashboard/app.py
+      - --server.port=8501
+      - --server.address=0.0.0.0
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    ports:
+      - "127.0.0.1:${DC_DASHBOARD_PORT:-18501}:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+
+  prometheus:
+    image: prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e
+    profiles: [ops]
+    user: nobody
+    cpus: 0.15
+    mem_limit: 256m
+    memswap_limit: 256m
+    labels: *labels
+    environment:
+      TZ: UTC
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:${DC_PROMETHEUS_PORT:-19090}:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  grafana:
+    image: grafana/grafana:13.2.3@sha256:b28bae15e219c998fb0e0424ed724930cc61b1f61fb404d47c862f9a23f9e572
+    profiles: [ops]
+    user: "${UID:-1000}:${GID:-1000}"
+    cpus: 0.15
+    mem_limit: 384m
+    memswap_limit: 384m
+    labels: *labels
+    environment:
+      TZ: UTC
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # Only the Prometheus datasource is used; each bundled backend is its own process.
+      GF_PLUGINS_DISABLE_PLUGINS: elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin,grafana-testdata-datasource
+      GOMEMLIMIT: 224MiB
+    ports:
+      - "127.0.0.1:${DC_GRAFANA_PORT:-13000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  producer:
+    <<: *python
+    profiles: [tools]
+    cpus: 0.20
+    mem_limit: 256m
+    memswap_limit: 256m
+
+  probe:
+    <<: *python
+    profiles: [tools]
+    cpus: 0.20
+    mem_limit: 256m
+    memswap_limit: 256m
+
+  dev:
+    <<: *python
+    build:
+      context: .
+      target: dev
+      args:
+        UID: "${UID:-1000}"
+        GID: "${GID:-1000}"
+      labels: *labels
+    image: dc-streaming-reference-platform-dev:local
+    profiles: [tools]
+    cpus: 1.00
+    mem_limit: 1280m
+    memswap_limit: 1280m
+    environment:
+      TZ: UTC
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: booking
+      PGPASSWORD: postgres-local
+    volumes:
+      - .:/workspace
+      - m2-cache:/home/app/.m2
+
+volumes:
+  kafka-data:
+    labels: *labels
+  postgres-data:
+    labels: *labels
+  flink-checkpoints:
+    labels: *labels
+  prometheus-data:
+    labels: *labels
+  m2-cache:
+    labels: *labels
+
+networks:
+  default:
+    labels: *labels

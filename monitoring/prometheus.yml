@@ -1,0 +1,10 @@
+# Scrape targets for the ops profile (KTD12). Dashboards and runner gauges arrive in U16.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: flink
+    static_configs:
+      - targets: ["flink-jobmanager:9249", "flink-taskmanager:9249"]

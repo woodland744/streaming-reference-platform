@@ -1,0 +1,4 @@
+# Negative control: a service without the jobs.* labels.
+services:
+  postgres:
+    labels: !reset {}

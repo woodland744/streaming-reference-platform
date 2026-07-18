@@ -1,0 +1,9 @@
+# Direct dependencies (KTD1 pins). Regenerate requirements.lock with `make lock`.
+confluent-kafka==2.16.0
+dbt-core==1.12.5
+dbt-postgres==1.11.0
+prometheus-client==0.26.0
+psycopg[binary]==3.3.6
+pytest==9.1.1
+rfc8785==0.1.4
+streamlit==1.65.0

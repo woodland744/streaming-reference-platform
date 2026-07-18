@@ -1,0 +1,4 @@
+# Negative control: limits that push the test combination past 5 GiB.
+services:
+  dev:
+    mem_limit: 3g

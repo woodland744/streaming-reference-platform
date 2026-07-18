@@ -1,0 +1,759 @@
+{
+  "name": "dc-streaming-reference-platform",
+  "networks": {
+    "default": {
+      "name": "dc-streaming-reference-platform_default",
+      "ipam": {},
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      }
+    }
+  },
+  "services": {
+    "dashboard": {
+      "profiles": [
+        "analytics"
+      ],
+      "build": {
+        "context": "/repo",
+        "dockerfile": "Dockerfile",
+        "args": {
+          "GID": "1000",
+          "UID": "1000"
+        },
+        "labels": {
+          "jobs.repo": "streaming-reference-platform",
+          "jobs.team": "dc"
+        },
+        "target": "python-runtime"
+      },
+      "cpus": 0.2,
+      "command": [
+        "streamlit",
+        "run",
+        "booking-analytics/dashboard/app.py",
+        "--server.port=8501",
+        "--server.address=0.0.0.0",
+        "--server.headless=true",
+        "--browser.gatherUsageStats=false"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"
+        ],
+        "timeout": "5s",
+        "interval": "15s",
+        "retries": 8,
+        "start_period": "20s"
+      },
+      "image": "dc-streaming-reference-platform-python-runtime:local",
+      "init": true,
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "402653184",
+      "memswap_limit": "402653184",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 8501,
+          "published": "18501",
+          "protocol": "tcp"
+        }
+      ],
+      "user": "1000:1000",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo",
+          "target": "/workspace",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "working_dir": "/workspace"
+    },
+    "dev": {
+      "profiles": [
+        "tools"
+      ],
+      "build": {
+        "context": "/repo",
+        "dockerfile": "Dockerfile",
+        "args": {
+          "GID": "1000",
+          "UID": "1000"
+        },
+        "labels": {
+          "jobs.repo": "streaming-reference-platform",
+          "jobs.team": "dc"
+        },
+        "target": "dev"
+      },
+      "cpus": 1,
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "PGDATABASE": "booking",
+        "PGHOST": "postgres",
+        "PGPASSWORD": "postgres-local",
+        "PGUSER": "postgres",
+        "TZ": "UTC"
+      },
+      "image": "dc-streaming-reference-platform-dev:local",
+      "init": true,
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "1342177280",
+      "memswap_limit": "1342177280",
+      "networks": {
+        "default": null
+      },
+      "user": "1000:1000",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo",
+          "target": "/workspace",
+          "bind": {
+            "create_host_path": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "m2-cache",
+          "target": "/home/app/.m2",
+          "volume": {}
+        }
+      ],
+      "working_dir": "/workspace"
+    },
+    "flink-jobmanager": {
+      "profiles": [
+        "core"
+      ],
+      "build": {
+        "context": "/repo",
+        "dockerfile": "Dockerfile",
+        "labels": {
+          "jobs.repo": "streaming-reference-platform",
+          "jobs.team": "dc"
+        },
+        "target": "flink-job"
+      },
+      "cpus": 0.3,
+      "command": [
+        "jobmanager"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "JOB_MANAGER_RPC_ADDRESS": "flink-jobmanager",
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "curl",
+          "-fsS",
+          "http://localhost:8081/overview"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 12,
+        "start_period": "30s"
+      },
+      "image": "dc-streaming-reference-platform-flink-job:local",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "939524096",
+      "memswap_limit": "939524096",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 8081,
+          "published": "18081",
+          "protocol": "tcp"
+        }
+      ],
+      "user": "flink",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "flink-checkpoints",
+          "target": "/opt/flink/checkpoints",
+          "volume": {}
+        }
+      ]
+    },
+    "flink-taskmanager": {
+      "profiles": [
+        "core"
+      ],
+      "build": {
+        "context": "/repo",
+        "dockerfile": "Dockerfile",
+        "labels": {
+          "jobs.repo": "streaming-reference-platform",
+          "jobs.team": "dc"
+        },
+        "target": "flink-job"
+      },
+      "cpus": 0.6,
+      "command": [
+        "taskmanager"
+      ],
+      "depends_on": {
+        "flink-jobmanager": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "environment": {
+        "JOB_MANAGER_RPC_ADDRESS": "flink-jobmanager",
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "curl -fsS http://flink-jobmanager:8081/taskmanagers | grep -q '\"id\"'"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 12,
+        "start_period": "30s"
+      },
+      "image": "dc-streaming-reference-platform-flink-job:local",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "1275068416",
+      "memswap_limit": "1275068416",
+      "networks": {
+        "default": null
+      },
+      "restart": "on-failure",
+      "user": "flink",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "flink-checkpoints",
+          "target": "/opt/flink/checkpoints",
+          "volume": {}
+        }
+      ]
+    },
+    "grafana": {
+      "profiles": [
+        "ops"
+      ],
+      "cpus": 0.15,
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
+        "GF_ANALYTICS_REPORTING_ENABLED": "false",
+        "GF_AUTH_ANONYMOUS_ENABLED": "true",
+        "GF_AUTH_ANONYMOUS_ORG_ROLE": "Viewer",
+        "GF_PLUGINS_DISABLE_PLUGINS": "elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin,grafana-testdata-datasource",
+        "GF_PLUGINS_PREINSTALL_DISABLED": "true",
+        "GOMEMLIMIT": "224MiB",
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "wget",
+          "-qO-",
+          "http://localhost:3000/api/health"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 12,
+        "start_period": "20s"
+      },
+      "image": "grafana/grafana:13.2.3@sha256:b28bae15e219c998fb0e0424ed724930cc61b1f61fb404d47c862f9a23f9e572",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "402653184",
+      "memswap_limit": "402653184",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 3000,
+          "published": "13000",
+          "protocol": "tcp"
+        }
+      ],
+      "user": "1000:1000",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo/monitoring/grafana/provisioning",
+          "target": "/etc/grafana/provisioning",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ]
+    },
+    "kafka": {
+      "profiles": [
+        "core"
+      ],
+      "cpus": 0.4,
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "CLUSTER_ID": "dc-srp-kraft-cluster-01",
+        "KAFKA_ADVERTISED_LISTENERS": "PLAINTEXT://kafka:9092",
+        "KAFKA_CONTROLLER_LISTENER_NAMES": "CONTROLLER",
+        "KAFKA_CONTROLLER_QUORUM_VOTERS": "1@kafka:9093",
+        "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS": "0",
+        "KAFKA_HEAP_OPTS": "-Xms384m -Xmx384m",
+        "KAFKA_LISTENERS": "PLAINTEXT://:9092,CONTROLLER://:9093",
+        "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP": "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT",
+        "KAFKA_LOG_DIRS": "/var/lib/kafka/data",
+        "KAFKA_LOG_RETENTION_HOURS": "168",
+        "KAFKA_NODE_ID": "1",
+        "KAFKA_NUM_PARTITIONS": "3",
+        "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR": "1",
+        "KAFKA_PROCESS_ROLES": "broker,controller",
+        "KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR": "1",
+        "KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR": "1",
+        "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR": "1",
+        "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR": "1",
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "nc",
+          "-z",
+          "localhost",
+          "9092"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 12,
+        "start_period": "20s"
+      },
+      "image": "apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "805306368",
+      "memswap_limit": "805306368",
+      "networks": {
+        "default": null
+      },
+      "user": "1000:1000",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "kafka-data",
+          "target": "/var/lib/kafka",
+          "volume": {}
+        }
+      ]
+    },
+    "postgres": {
+      "profiles": [
+        "core"
+      ],
+      "cpus": 0.5,
+      "command": [
+        "postgres",
+        "-c",
+        "timezone=UTC",
+        "-c",
+        "log_timezone=UTC"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "booking",
+        "POSTGRES_PASSWORD": "postgres-local",
+        "POSTGRES_USER": "postgres",
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "pg_isready",
+          "-U",
+          "postgres",
+          "-d",
+          "booking"
+        ],
+        "timeout": "5s",
+        "interval": "5s",
+        "retries": 12
+      },
+      "image": "postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "402653184",
+      "memswap_limit": "402653184",
+      "networks": {
+        "default": null
+      },
+      "user": "postgres",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "postgres-data",
+          "target": "/var/lib/postgresql",
+          "volume": {}
+        }
+      ]
+    },
+    "probe": {
+      "profiles": [
+        "tools"
+      ],
+      "build": {
+        "context": "/repo",
+        "dockerfile": "Dockerfile",
+        "args": {
+          "GID": "1000",
+          "UID": "1000"
+        },
+        "labels": {
+          "jobs.repo": "streaming-reference-platform",
+          "jobs.team": "dc"
+        },
+        "target": "python-runtime"
+      },
+      "cpus": 0.2,
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "TZ": "UTC"
+      },
+      "image": "dc-streaming-reference-platform-python-runtime:local",
+      "init": true,
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "268435456",
+      "memswap_limit": "268435456",
+      "networks": {
+        "default": null
+      },
+      "user": "1000:1000",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo",
+          "target": "/workspace",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "working_dir": "/workspace"
+    },
+    "producer": {
+      "profiles": [
+        "tools"
+      ],
+      "build": {
+        "context": "/repo",
+        "dockerfile": "Dockerfile",
+        "args": {
+          "GID": "1000",
+          "UID": "1000"
+        },
+        "labels": {
+          "jobs.repo": "streaming-reference-platform",
+          "jobs.team": "dc"
+        },
+        "target": "python-runtime"
+      },
+      "cpus": 0.2,
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "TZ": "UTC"
+      },
+      "image": "dc-streaming-reference-platform-python-runtime:local",
+      "init": true,
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "268435456",
+      "memswap_limit": "268435456",
+      "networks": {
+        "default": null
+      },
+      "user": "1000:1000",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo",
+          "target": "/workspace",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "working_dir": "/workspace"
+    },
+    "prometheus": {
+      "profiles": [
+        "ops"
+      ],
+      "cpus": 0.15,
+      "command": [
+        "--config.file=/etc/prometheus/prometheus.yml",
+        "--storage.tsdb.path=/prometheus",
+        "--storage.tsdb.retention.time=7d"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "wget",
+          "-qO-",
+          "http://localhost:9090/-/ready"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 12
+      },
+      "image": "prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "268435456",
+      "memswap_limit": "268435456",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 9090,
+          "published": "19090",
+          "protocol": "tcp"
+        }
+      ],
+      "user": "nobody",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo/monitoring/prometheus.yml",
+          "target": "/etc/prometheus/prometheus.yml",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "prometheus-data",
+          "target": "/prometheus",
+          "volume": {}
+        }
+      ]
+    },
+    "warehouse-runner": {
+      "profiles": [
+        "analytics"
+      ],
+      "build": {
+        "context": "/repo",
+        "dockerfile": "Dockerfile",
+        "args": {
+          "GID": "1000",
+          "UID": "1000"
+        },
+        "labels": {
+          "jobs.repo": "streaming-reference-platform",
+          "jobs.team": "dc"
+        },
+        "target": "python-runtime"
+      },
+      "cpus": 0.4,
+      "command": [
+        "python",
+        "-c",
+        "import signal, dbt.version, psycopg, prometheus_client; signal.pause()"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "TZ": "UTC"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import psycopg"
+        ],
+        "timeout": "10s",
+        "interval": "30s",
+        "retries": 3
+      },
+      "image": "dc-streaming-reference-platform-python-runtime:local",
+      "init": true,
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "mem_limit": "536870912",
+      "memswap_limit": "536870912",
+      "networks": {
+        "default": null
+      },
+      "user": "1000:1000",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo",
+          "target": "/workspace",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "working_dir": "/workspace"
+    }
+  },
+  "volumes": {
+    "flink-checkpoints": {
+      "name": "dc-streaming-reference-platform_flink-checkpoints",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      }
+    },
+    "kafka-data": {
+      "name": "dc-streaming-reference-platform_kafka-data",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      }
+    },
+    "m2-cache": {
+      "name": "dc-streaming-reference-platform_m2-cache",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      }
+    },
+    "postgres-data": {
+      "name": "dc-streaming-reference-platform_postgres-data",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      }
+    },
+    "prometheus-data": {
+      "name": "dc-streaming-reference-platform_prometheus-data",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      }
+    }
+  },
+  "x-flink": {
+    "build": {
+      "context": ".",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "target": "flink-job"
+    },
+    "environment": {
+      "JOB_MANAGER_RPC_ADDRESS": "flink-jobmanager",
+      "TZ": "UTC"
+    },
+    "image": "dc-streaming-reference-platform-flink-job:local",
+    "labels": {
+      "jobs.repo": "streaming-reference-platform",
+      "jobs.team": "dc"
+    },
+    "user": "flink",
+    "volumes": [
+      "flink-checkpoints:/opt/flink/checkpoints"
+    ]
+  },
+  "x-labels": {
+    "jobs.repo": "streaming-reference-platform",
+    "jobs.team": "dc"
+  },
+  "x-python": {
+    "build": {
+      "args": {
+        "GID": "1000",
+        "UID": "1000"
+      },
+      "context": ".",
+      "labels": {
+        "jobs.repo": "streaming-reference-platform",
+        "jobs.team": "dc"
+      },
+      "target": "python-runtime"
+    },
+    "environment": {
+      "TZ": "UTC"
+    },
+    "image": "dc-streaming-reference-platform-python-runtime:local",
+    "init": true,
+    "labels": {
+      "jobs.repo": "streaming-reference-platform",
+      "jobs.team": "dc"
+    },
+    "user": "1000:1000",
+    "volumes": [
+      ".:/workspace:ro"
+    ],
+    "working_dir": "/workspace"
+  }
+}
