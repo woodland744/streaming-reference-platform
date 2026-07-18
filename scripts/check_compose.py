@@ -12,10 +12,11 @@ any negative control is not rejected for its reason.
 """
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
+
+from facts import read_json, read_processes
 
 PROJECT = "dc-streaming-reference-platform"
 LABELS = {"jobs.team": "dc", "jobs.repo": "streaming-reference-platform"}
@@ -47,6 +48,10 @@ BUDGET_CPUS = 3.0
 BUDGET_MIB = 5 * 1024
 
 FROM_LINE = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE | re.MULTILINE)
+
+
+def labelled(labels):
+    return LABELS.items() <= (labels or {}).items()
 
 
 def is_socket(path):
@@ -89,7 +94,7 @@ def check_config(config, host, repo):
 
     for kind in ("volumes", "networks"):
         for name, spec in (config.get(kind) or {}).items():
-            if not LABELS.items() <= (spec.get("labels") or {}).items():
+            if not labelled(spec.get("labels")):
                 fail("unlabelled", f"{kind[:-1]} {name}")
 
     expected_users = {"host": f"{host['uid']}:{host['gid']}", **{u: u for u in IMAGE_UIDS}}
@@ -98,7 +103,7 @@ def check_config(config, host, repo):
             fail("unknown_service", name)
             continue
         profile, user = POLICY[name]
-        if not LABELS.items() <= (svc.get("labels") or {}).items():
+        if not labelled(svc.get("labels")):
             fail("unlabelled", f"service {name}")
         if svc.get("profiles") != [profile]:
             fail("profile_mismatch", f"{name} profiles {svc.get('profiles')}, expected [{profile!r}]")
@@ -149,7 +154,7 @@ def check_containers(config, host, containers, processes):
         labels = c["Config"].get("Labels") or {}
         name = c["Name"].lstrip("/")
         service = labels.get("com.docker.compose.service")
-        if not LABELS.items() <= labels.items():
+        if not labelled(labels):
             fail("unlabelled", f"container {name}")
         if labels.get("com.docker.compose.project") != PROJECT or service not in POLICY:
             fail("unknown_container", name)
@@ -185,10 +190,6 @@ def check_containers(config, host, containers, processes):
     return violations
 
 
-def read_json(path):
-    return json.loads(path.read_bytes())
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--facts", type=Path, required=True)
@@ -199,11 +200,7 @@ def main(argv=None):
         host = read_json(args.facts / "host.json")
         config = read_json(args.facts / "compose.json")
         containers = read_json(args.facts / "containers.json")
-        processes = {}
-        for line in (args.facts / "processes.jsonl").read_bytes().split(b"\n"):
-            if line.strip():
-                entry = json.loads(line)
-                processes[entry["service"]] = entry["procs"]
+        processes = {service: entry["procs"] for service, entry in read_processes(args.facts).items()}
     except (OSError, ValueError, KeyError) as exc:
         print(f"ERROR reading facts: {exc}", file=sys.stderr)
         return 2

@@ -20,6 +20,8 @@ import sys
 import time
 from pathlib import Path
 
+from facts import read_json, read_processes
+
 REPO = Path(__file__).resolve().parents[1]
 LOCALES = ["en_US.UTF-8", "tr_TR.UTF-8"]
 STATUS = re.compile(r"(passed|failed|unavailable|pending: \S.*)\Z")
@@ -99,18 +101,10 @@ def fixture_hashes():
     return hashes
 
 
-def read_json(path):
-    return json.loads(path.read_bytes())
-
-
 def services(facts):
     """Per running service: limits, configured user, process uids, RSS and image digest."""
     images = {img["Id"]: img for img in read_json(facts / "images.json")}
-    procs = {}
-    for line in (facts / "processes.jsonl").read_bytes().split(b"\n"):
-        if line.strip():
-            entry = json.loads(line)
-            procs[entry["service"]] = entry
+    procs = read_processes(facts)
     result = {}
     for c in read_json(facts / "containers.json"):
         name = c["Config"]["Labels"].get("com.docker.compose.service", c["Name"])
