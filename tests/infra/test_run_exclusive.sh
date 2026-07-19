@@ -28,13 +28,15 @@ cleanup() {
 }
 trap cleanup EXIT
 wrapper() { env -u RUN_EXCLUSIVE_HOLDER RUN_EXCLUSIVE_LOCK="$lock" bash scripts/run_exclusive.sh "$@"; }
-expect_refusal() {  # expected-status expected-message
+expect_refusal() {  # expected-status expected-message [--starts "SERVICES"]
+  local want=$1 text=$2
+  shift 2
   set +e
-  msg=$(wrapper exclusive-selftest -- echo should-not-run 2>&1)
+  msg=$(wrapper "$@" exclusive-selftest -- echo should-not-run 2>&1)
   status=$?
   set -e
-  [ "$status" -eq "$1" ] || fail "expected exit $1, got $status: $msg"
-  case "$msg" in *"$2"*) ;; *) fail "expected '$2' in: $msg" ;; esac
+  [ "$status" -eq "$want" ] || fail "expected exit $want, got $status: $msg"
+  case "$msg" in *"$text"*) ;; *) fail "expected '$text' in: $msg" ;; esac
   case "$msg" in *should-not-run*) fail "the command ran: $msg" ;; esac
 }
 
@@ -62,11 +64,32 @@ for _ in $(seq 50); do
   sleep 0.1
 done
 expect_refusal 3 "another runner holds the lock"
+# RUN_EXCLUSIVE_HOLDER alone does not skip the lock: fd 9 must really be the lock file.
+set +e
+msg=$(RUN_EXCLUSIVE_HOLDER=forged RUN_EXCLUSIVE_LOCK="$lock" \
+  bash scripts/run_exclusive.sh exclusive-selftest -- echo should-not-run 2>&1 9>&-)
+status=$?
+set -e
+[ "$status" -eq 3 ] || fail "a forged RUN_EXCLUSIVE_HOLDER skipped the lock: exit $status: $msg"
 release_lock
 
 # 4. While another labelled dev container runs, the wrapper refuses to start.
 holders+=("$(docker compose run -d --rm --no-deps dev sleep 120)")
 expect_refusal 3 "another dev runner is active"
+# make up and make up-core use the same guard.
+expect_refusal 3 "another dev runner is active" --starts "prometheus grafana"
+docker rm -f "${holders[@]}" > /dev/null
+holders=()
+
+# 5a. Services already running are not counted twice: core plus core is still 1.80 CPUs.
+out=$(wrapper --starts "kafka postgres flink-jobmanager flink-taskmanager" exclusive-selftest -- true) \
+  || fail "starting the running core was refused: $out"
+case "$out" in *"budget: 1.80 CPUs and 3264 MiB"*) ;; *) fail "unexpected budget line: $out" ;; esac
+
+# 5b. A running dc container without limits makes every start refuse.
+holders+=("$(docker run -d --rm --label jobs.team=dc --label jobs.repo=exclusive-selftest \
+  dc-streaming-reference-platform-python-runtime:local sleep 120)")
+expect_refusal 4 "has no CPU or memory limit"
 docker rm -f "${holders[@]}" > /dev/null
 holders=()
 
@@ -74,5 +97,8 @@ holders=()
 holders+=("$(docker compose run -d --rm --no-deps producer sleep 120)")
 holders+=("$(docker compose run -d --rm --no-deps probe sleep 120)")
 expect_refusal 4 "running dc containers would hold 3.20 CPUs"
+# 6. make up beside them: analytics and ops (0.90) on top of 2.20 is 3.10 CPUs: refused.
+expect_refusal 4 "running dc containers would hold 3.10 CPUs" \
+  --starts "warehouse-runner dashboard prometheus grafana"
 
 echo "test_run_exclusive: passed"

@@ -66,6 +66,9 @@ PRIVATE_MODES = {"", "private", "shareable", "default", "bridge"}
 NAMED_HOST_CONFIG = {"CapAdd": "cap_add", "SecurityOpt": "security_opt", "Devices": "devices",
                      "DeviceCgroupRules": "devices", "Sysctls": "sysctls", "CgroupParent": "cgroup_parent"}
 MEMORY_EVENTS = ("max", "oom", "oom_kill")
+# Build keys this stack uses; build.privileged and build.network get named reasons.
+ALLOWED_BUILD_KEYS = {"context", "dockerfile", "target", "args", "labels"}
+LOCALHOST = "127.0.0.1"  # every published port binds here (KTD22)
 
 FROM_LINE = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE | re.MULTILINE)
 
@@ -139,6 +142,17 @@ def check_service_isolation(fail, name, svc, repo_root):
     for mount in svc.get("volumes") or []:
         if mount.get("type") == "bind" or is_socket(mount.get("source")):
             check_host_path(fail, name, mount.get("source"), mount.get("target"), repo_root)
+    for key, value in sorted((svc.get("build") or {}).items()):
+        if key == "privileged":
+            if value:
+                fail("privileged", f"{name} build.privileged")
+        elif key == "network":
+            fail("host_network" if value == "host" else "disallowed_key", f"{name} build.network: {value}")
+        elif key not in ALLOWED_BUILD_KEYS:
+            fail("disallowed_key", f"{name} sets build.{key}")
+    for port in svc.get("ports") or []:
+        if port.get("host_ip") != LOCALHOST:
+            fail("port_not_localhost", f"{name} publishes {port.get('published')} on {port.get('host_ip') or 'all interfaces'}")
 
 
 def check_config(config, host, repo):
@@ -202,6 +216,10 @@ def check_container_isolation(fail, name, hc, mounts, repo_root):
     for field, reason in NAMED_HOST_CONFIG.items():
         if hc.get(field):
             fail(reason, f"container {name} {field}: {hc[field]}")
+    for port, bindings in sorted((hc.get("PortBindings") or {}).items()):
+        for binding in bindings or []:
+            if binding.get("HostIp") != LOCALHOST:
+                fail("port_not_localhost", f"container {name} publishes {port} on {binding.get('HostIp') or 'all interfaces'}")
     for mount in mounts:
         if mount.get("Type") == "bind" or is_socket(mount.get("Source")):
             check_host_path(fail, f"container {name}", mount.get("Source"), mount.get("Destination"), repo_root)
@@ -219,10 +237,12 @@ def check_containers(config, host, containers, processes):
     ours = 0
     for c in containers:
         hc = c["HostConfig"]
-        cpus, mem = hc.get("NanoCpus") / 1e9, hc.get("Memory")
+        cpus, mem = (hc.get("NanoCpus") or 0) / 1e9, hc.get("Memory") or 0
         total_cpus += cpus
         total_mib += mem / 1024**2
         labels = c["Config"].get("Labels") or {}
+        if not cpus or not mem:
+            fail("uncapped_running", f"{c['Name'].lstrip('/')} runs without a CPU or memory limit")
         if labels.get("com.docker.compose.project") != PROJECT:
             continue  # another dc repo: it counts toward the track budget only
         ours += 1

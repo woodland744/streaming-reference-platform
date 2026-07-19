@@ -226,6 +226,11 @@ def test_live_config_passes(tmp_path):
         ("docker_socket", top_level("volumes", "sock", {"driver": "local",
                                                         "driver_opts": {"o": "bind",
                                                                         "device": "/var/run/docker.sock"}})),
+        ("privileged", lambda cfg: cfg["services"]["dev"]["build"].update(privileged=True)),
+        ("host_network", lambda cfg: cfg["services"]["dev"]["build"].update(network="host")),
+        ("disallowed_key", lambda cfg: cfg["services"]["dev"]["build"].update(ssh=["default"])),
+        ("port_not_localhost", lambda cfg: cfg["services"]["grafana"]["ports"][0].update(host_ip="0.0.0.0")),
+        ("port_not_localhost", lambda cfg: cfg["services"]["grafana"]["ports"][0].pop("host_ip")),
         ("unpinned_image", unpinned),
         ("unknown_service", extra_service),
         ("missing_service", lambda cfg: cfg["services"].pop("probe")),
@@ -302,6 +307,22 @@ def test_other_dc_repo_containers_count_toward_the_budget(tmp_path):
     assert "unknown_container" not in result.stdout
 
 
+def test_uncapped_container_of_another_dc_repo_fails(tmp_path):
+    containers, procs = running(CORE)
+    other = container("probe", project="dc-other-repo", repo="other-repo")
+    other["HostConfig"].update(NanoCpus=0, Memory=0, MemorySwap=0)
+    result = run(write_facts(tmp_path, VALID, containers + [other], procs))
+    assert result.returncode == 1
+    assert "FAIL uncapped_running: dc-other-repo-probe-1 runs without a CPU or memory limit" in result.stdout
+
+
+def test_localhost_port_bindings_pass(tmp_path):
+    containers, procs = running(CORE)
+    containers[2]["HostConfig"]["PortBindings"] = {"8081/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18081"}]}
+    result = run(write_facts(tmp_path, VALID, containers, procs))
+    assert result.returncode == 0, result.stdout
+
+
 def test_two_containers_of_one_service_are_each_checked(tmp_path):
     first, second = container("producer", 1), container("producer", 2)
     procs = [process_entry(first, uid=0), process_entry(second)]
@@ -357,6 +378,10 @@ def host_config(**changes):
         ("docker_socket", lambda c: c["Mounts"].append(
             {"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock"})),
         ("bind_outside_repo", lambda c: c["Mounts"].append({"Type": "bind", "Source": "/home", "Destination": "/h"})),
+        ("port_not_localhost", host_config(PortBindings={"8081/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18081"}]})),
+        ("port_not_localhost", host_config(PortBindings={"8081/tcp": [{"HostIp": "", "HostPort": "18081"}]})),
+        ("uncapped_running", host_config(NanoCpus=0)),
+        ("uncapped_running", host_config(Memory=0, MemorySwap=0)),
         ("unlabelled", lambda c: c["Config"]["Labels"].pop("jobs.team")),
         ("unknown_container", lambda c: c["Config"]["Labels"].update({"com.docker.compose.service": "redis"})),
     ],

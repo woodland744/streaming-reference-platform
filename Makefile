@@ -23,12 +23,15 @@ help:
 build:
 	$(COMPOSE) --profile '*' build
 
-# The demo combination: core, analytics and ops (2.90 CPUs, 5056 MiB of limits).
+# The demo combination: core, analytics and ops (2.90 CPUs, 5056 MiB of limits). Starting
+# goes through run_exclusive.sh too, so it refuses beside a dev run or past the budget.
 up:
-	$(COMPOSE) $(DEMO_PROFILES) up -d --wait --wait-timeout 300
+	$(EXCLUSIVE) --starts "$$($(COMPOSE) $(DEMO_PROFILES) config --services | tr '\n' ' ')" up -- \
+		$(COMPOSE) $(DEMO_PROFILES) up -d --wait --wait-timeout 300
 
 up-core:
-	$(COMPOSE) --profile core up -d --wait --wait-timeout 300
+	$(EXCLUSIVE) --starts "$$($(COMPOSE) --profile core config --services | tr '\n' ' ')" up-core -- \
+		$(COMPOSE) --profile core up -d --wait --wait-timeout 300
 
 down:
 	$(COMPOSE) --profile '*' down -v
