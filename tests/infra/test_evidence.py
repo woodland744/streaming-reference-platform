@@ -85,3 +85,45 @@ def test_header_rejects_any_other_status(tmp_path, status):
     assert result.returncode == 2
     assert "status must be passed, failed, unavailable or 'pending: <reason>'" in result.stderr
     assert not out.exists()
+
+
+def test_env_check_reports_postgres_in_utc():
+    result = run("env-check", "--postgres")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["postgres"]["TimeZone"] == "UTC"
+
+
+def test_env_check_fails_when_the_postgres_session_is_not_utc():
+    # libpq's PGTZ sets the session time zone, so SHOW TimeZone reports it.
+    result = run("env-check", "--postgres", env={"PGTZ": "Europe/Istanbul"})
+    assert result.returncode == 1
+    assert "PostgreSQL TimeZone is Europe/Istanbul, not UTC" in result.stderr
+
+
+def test_header_reports_each_running_container(tmp_path):
+    facts = write_facts(tmp_path)
+    containers = [{
+        "Id": "c1", "Name": "/dc-streaming-reference-platform-postgres-1", "Image": "sha256:img",
+        "Config": {"Image": "postgres:18.6", "User": "postgres",
+                   "Labels": {"com.docker.compose.service": "postgres"}},
+        "HostConfig": {"NanoCpus": 500000000, "Memory": 384 * 1024**2, "MemorySwap": 384 * 1024**2},
+        "State": {"Health": {"Status": "healthy"}},
+    }]
+    procs = {"service": "postgres", "container_id": "c1", "memory_current": 25 * 1024**2,
+             "memory_events": {"max": 0, "oom": 0, "oom_kill": 0},
+             "procs": [{"pid": 1, "name": "postgres", "uid": 999, "rss_kb": 2048},
+                       {"pid": 2, "name": "postgres", "uid": 999, "rss_kb": 1024}]}
+    (facts / "containers.json").write_text(json.dumps(containers), "utf-8")
+    (facts / "processes.jsonl").write_text(json.dumps(procs) + "\n", "utf-8")
+    (facts / "images.json").write_text(json.dumps([{"Id": "sha256:img", "RepoDigests": ["postgres@sha256:x"]}]), "utf-8")
+    out = tmp_path / "header.json"
+    result = run("header", "--facts", str(facts), "--out", str(out))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(out.read_text("utf-8"))["services"]["dc-streaming-reference-platform-postgres-1"] == {
+        "service": "postgres", "image": "postgres:18.6", "image_id": "sha256:img",
+        "repo_digests": ["postgres@sha256:x"], "user": "postgres", "process_uids": [999],
+        "cpus": 0.5, "memory_limit_mib": 384.0, "swap_limit_mib": 384.0,
+        "cgroup_memory_current_mib": 25.0, "memory_events": {"max": 0, "oom": 0, "oom_kill": 0},
+        "rss_mib": 3.0, "health": "healthy",
+    }
+

@@ -1,0 +1,4 @@
+# Negative control: a service running as root instead of its KTD2 user.
+services:
+  postgres:
+    user: "0:0"

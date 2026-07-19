@@ -8,10 +8,10 @@ def read_json(path):
 
 
 def read_processes(facts):
-    """processes.jsonl as {service: entry}; split on b"\\n" only, never splitlines()."""
+    """processes.jsonl as {container_id: entry}; split on b"\\n" only, never splitlines()."""
     entries = {}
     for line in (facts / "processes.jsonl").read_bytes().split(b"\n"):
         if line.strip():
             entry = json.loads(line)
-            entries[entry["service"]] = entry
+            entries[entry["container_id"]] = entry
     return entries

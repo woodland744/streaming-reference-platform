@@ -1,12 +1,14 @@
 """scripts/check_compose.py, driven through its command line on facts directories.
 
-compose-valid.json is `docker compose --profile '*' config --format json` of the real
-compose.yaml with the repo path replaced by /repo. `make check-compose` checks the live
-rendering and the real-compose negative controls; these tests pin each rule.
+The valid configuration is the live `docker compose config` of this checkout, rendered on
+the host by scripts/docker_facts.sh just before the run (`make test-py` passes the facts
+directory in SRP_FACTS), so the tests cannot drift from compose.yaml. Each test mutates a
+copy and checks the reason the checker reports.
 """
 
 import copy
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,54 +17,89 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 CHECKER = REPO / "scripts" / "check_compose.py"
-VALID = json.loads((Path(__file__).parent / "fixtures" / "compose-valid.json").read_text("utf-8"))
-HOST = {"uid": 1000, "gid": 1000, "repo_root": "/repo"}
+
+if not os.environ.get("SRP_FACTS"):
+    pytest.fail("SRP_FACTS is not set; run these tests through `make test-py`", pytrace=False)
+FACTS = REPO / os.environ["SRP_FACTS"]
+VALID = json.loads((FACTS / "compose.json").read_bytes())
+HOST = json.loads((FACTS / "host.json").read_bytes())
+HOST_USER = f"{HOST['uid']}:{HOST['gid']}"
+ROOT = HOST["repo_root"]
 
 # Process uids the KTD2 users resolve to inside the official images.
-UIDS = {"flink": 9999, "postgres": 999, "nobody": 65534}
+UIDS = {"flink": 9999, "postgres": 999, "nobody": 65534, "appuser": 1000}
+NEGATIVES = ["bind_outside_repo", "cap_add", "docker_socket", "host_network", "over_budget",
+             "privileged", "swap_not_capped", "unlabelled", "user_mismatch"]
+CORE = ["kafka", "postgres", "flink-jobmanager", "flink-taskmanager"]
+DEMO = CORE + ["warehouse-runner", "dashboard", "prometheus", "grafana"]
 
 
-def container(service, cpus, mem, user="1000:1000"):
+def container(service, n=1, project="dc-streaming-reference-platform", repo="streaming-reference-platform"):
+    svc = VALID["services"].get(service, VALID["services"]["probe"])
+    mem = int(svc["mem_limit"])
     return {
-        "Name": f"/dc-streaming-reference-platform-{service}-1",
+        "Id": f"{service}-{n}-id",
+        "Name": f"/{project}-{service}-{n}",
         "Config": {
-            "User": user,
+            "User": svc["user"],
             "Labels": {
-                "com.docker.compose.project": "dc-streaming-reference-platform",
+                "com.docker.compose.project": project,
                 "com.docker.compose.service": service,
                 "jobs.team": "dc",
-                "jobs.repo": "streaming-reference-platform",
+                "jobs.repo": repo,
             },
         },
         "HostConfig": {
-            "NanoCpus": int(cpus * 1e9),
+            "NanoCpus": int(float(svc["cpus"]) * 1e9),
             "Memory": mem,
             "MemorySwap": mem,
             "Privileged": False,
             "CapAdd": None,
-            "NetworkMode": "dc-streaming-reference-platform_default",
+            "NetworkMode": f"{project}_default",
+            "PidMode": "",
+            "IpcMode": "private",
+            "UTSMode": "",
+            "UsernsMode": "",
+            "CgroupnsMode": "private",
+            "SecurityOpt": None,
+            "Devices": None,
+            "DeviceCgroupRules": None,
+            "Sysctls": None,
+            "CgroupParent": "",
         },
         "Mounts": [],
     }
 
 
-def running_core():
-    containers, procs = [], []
-    for name in ("kafka", "postgres", "flink-jobmanager", "flink-taskmanager"):
-        svc = VALID["services"][name]
-        containers.append(container(name, float(svc["cpus"]), int(svc["mem_limit"]), svc["user"]))
-        uid = UIDS.get(svc["user"], 1000)
-        procs.append({"service": name, "procs": [{"pid": 10, "name": "java", "uid": uid, "rss_kb": 1}]})
-    return containers, procs
+def process_entry(c, uid=None, events=None):
+    service = c["Config"]["Labels"]["com.docker.compose.service"]
+    user = VALID["services"].get(service, {}).get("user", HOST_USER)
+    return {
+        "service": service,
+        "container_id": c["Id"],
+        "memory_events": events or {"max": 0, "oom": 0, "oom_kill": 0},
+        "procs": [{"pid": 10, "name": "main", "uid": uid if uid is not None else UIDS.get(user, HOST["uid"]),
+                   "rss_kb": 1}],
+    }
 
 
-def write_facts(tmp_path, config, containers=(), procs=(), negatives=None):
+def running(services):
+    containers = [container(s) for s in services]
+    return containers, [process_entry(c) for c in containers]
+
+
+REQUIRED = object()  # write the full set of negative controls
+
+
+def write_facts(tmp_path, config, containers=(), procs=(), negatives=REQUIRED):
     facts = tmp_path / "facts"
     facts.mkdir()
     (facts / "compose.json").write_text(json.dumps(config), "utf-8")
     (facts / "host.json").write_text(json.dumps(HOST), "utf-8")
     (facts / "containers.json").write_text(json.dumps(list(containers)), "utf-8")
     (facts / "processes.jsonl").write_text("".join(json.dumps(p) + "\n" for p in procs), "utf-8")
+    if negatives is REQUIRED:
+        negatives = no_negatives()
     if negatives is not None:
         (facts / "negative").mkdir()
         for reason, cfg in negatives.items():
@@ -70,9 +107,9 @@ def write_facts(tmp_path, config, containers=(), procs=(), negatives=None):
     return facts
 
 
-def run(facts):
+def run(facts, repo=REPO):
     return subprocess.run(
-        [sys.executable, str(CHECKER), "--facts", str(facts), "--repo", str(REPO)],
+        [sys.executable, str(CHECKER), "--facts", str(facts), "--repo", str(repo)],
         capture_output=True,
         text=True,
     )
@@ -84,13 +121,6 @@ def mutated(change):
     return cfg
 
 
-def test_real_config_passes(tmp_path):
-    result = run(write_facts(tmp_path, VALID))
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "demo: 2.90 CPUs, 5056 MiB" in result.stdout
-    assert "test: 3.00 CPUs, 4800 MiB" in result.stdout
-
-
 def svc(name, **changes):
     def change(cfg):
         cfg["services"][name].update(changes)
@@ -98,18 +128,23 @@ def svc(name, **changes):
     return change
 
 
+def add_volume(service, source, target="/x", kind="bind"):
+    def change(cfg):
+        cfg["services"][service]["volumes"].append({"type": kind, "source": source, "target": target})
+
+    return change
+
+
+def top_level(kind, name, spec):
+    def change(cfg):
+        cfg.setdefault(kind, {})[name] = {"labels": {"jobs.team": "dc", "jobs.repo": "streaming-reference-platform"},
+                                          **spec}
+
+    return change
+
+
 def drop_labels(cfg):
     del cfg["services"]["postgres"]["labels"]
-
-
-def mount_socket(cfg):
-    cfg["services"]["dev"]["volumes"].append(
-        {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"}
-    )
-
-
-def bind_home(cfg):
-    cfg["services"]["dev"]["volumes"].append({"type": "bind", "source": "/home", "target": "/h"})
 
 
 def unlabel_volume(cfg):
@@ -124,26 +159,78 @@ def extra_service(cfg):
     cfg["services"]["redis"] = copy.deepcopy(cfg["services"]["probe"])
 
 
+def no_negatives():
+    """The negative controls a passing run needs, each failing for its own reason."""
+    return {
+        "bind_outside_repo": mutated(add_volume("dev", "/home")),
+        "cap_add": mutated(svc("kafka", cap_add=["NET_ADMIN"])),
+        "docker_socket": mutated(add_volume("dev", "/var/run/docker.sock", "/var/run/docker.sock")),
+        "host_network": mutated(svc("kafka", network_mode="host")),
+        "over_budget": mutated(svc("dev", mem_limit=str(3 * 1024**3), memswap_limit=str(3 * 1024**3))),
+        "privileged": mutated(svc("postgres", privileged=True)),
+        "swap_not_capped": mutated(svc("kafka", memswap_limit=str(2 * 768 * 1024**2))),
+        "unlabelled": mutated(drop_labels),
+        "user_mismatch": mutated(svc("postgres", user="0:0")),
+    }
+
+
+def test_live_config_passes(tmp_path):
+    result = run(write_facts(tmp_path, VALID, negatives=no_negatives()))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "demo: 2.90 CPUs, 5056 MiB" in result.stdout
+    assert "test: 3.00 CPUs, 4800 MiB" in result.stdout
+    for reason in NEGATIVES:
+        assert f"negative {reason}: failed as expected" in result.stdout
+
+
 @pytest.mark.parametrize(
     ("reason", "change"),
     [
         ("unlabelled", drop_labels),
         ("unlabelled", unlabel_volume),
         ("privileged", svc("postgres", privileged=True)),
-        ("docker_socket", mount_socket),
-        ("over_budget", svc("dev", mem_limit=str(3 * 1024**3))),
+        ("docker_socket", add_volume("dev", "/var/run/docker.sock", "/var/run/docker.sock")),
+        ("over_budget", svc("dev", mem_limit=str(3 * 1024**3), memswap_limit=str(3 * 1024**3))),
         ("over_budget", svc("kafka", cpus=1.5)),
         ("missing_limit", lambda cfg: cfg["services"]["grafana"].pop("mem_limit")),
         ("swap_not_capped", lambda cfg: cfg["services"]["grafana"].pop("memswap_limit")),
         ("swap_not_capped", svc("kafka", memswap_limit=str(2 * 768 * 1024**2))),
         ("user_mismatch", svc("postgres", user="0:0")),
+        ("user_mismatch", svc("kafka", user="0:0")),
         ("user_mismatch", lambda cfg: cfg["services"]["dashboard"].pop("user")),
         ("host_network", svc("kafka", network_mode="host")),
+        ("shared_namespace", svc("dev", network_mode="service:kafka")),
+        ("shared_namespace", svc("dev", network_mode="container:abc")),
+        ("host_namespace", svc("dev", pid="host")),
+        ("host_namespace", svc("dev", ipc="host")),
+        ("host_namespace", svc("dev", uts="host")),
+        ("host_namespace", svc("dev", userns_mode="host")),
+        ("host_namespace", svc("dev", cgroup="host")),
+        ("shared_namespace", svc("dev", pid="container:abc")),
         ("cap_add", svc("kafka", cap_add=["NET_ADMIN"])),
-        ("bind_outside_repo", bind_home),
+        ("security_opt", svc("dev", security_opt=["seccomp:unconfined"])),
+        ("security_opt", svc("dev", security_opt=["apparmor:unconfined"])),
+        ("devices", svc("dev", devices=[{"source": "/dev/sda", "target": "/dev/sda", "permissions": "rwm"}])),
+        ("devices", svc("dev", device_cgroup_rules=["b 8:* rmw"])),
+        ("sysctls", svc("dev", sysctls={"net.ipv4.ip_forward": "1"})),
+        ("cgroup_parent", svc("dev", cgroup_parent="/system.slice")),
+        ("disallowed_key", svc("dev", oom_kill_disable=True)),
+        ("bind_outside_repo", add_volume("dev", "/home")),
+        ("bind_outside_repo", top_level("volumes", "etc", {"driver": "local",
+                                                           "driver_opts": {"type": "none", "o": "bind",
+                                                                           "device": "/etc"}})),
+        ("bind_outside_repo", top_level("volumes", "disk", {"driver": "local",
+                                                            "driver_opts": {"type": "ext4", "device": "/dev/sda1"}})),
+        ("bind_outside_repo", top_level("secrets", "shadow", {"file": "/etc/shadow"})),
+        ("bind_outside_repo", top_level("configs", "passwd", {"file": "/etc/passwd"})),
+        ("docker_socket", top_level("volumes", "sock", {"driver": "local",
+                                                        "driver_opts": {"o": "bind",
+                                                                        "device": "/var/run/docker.sock"}})),
         ("unpinned_image", unpinned),
         ("unknown_service", extra_service),
+        ("missing_service", lambda cfg: cfg["services"].pop("probe")),
         ("profile_mismatch", svc("probe", profiles=["analytics"])),
+        ("project_name", lambda cfg: cfg.update(name="other")),
     ],
 )
 def test_violation_fails_with_its_reason(tmp_path, reason, change):
@@ -152,64 +239,174 @@ def test_violation_fails_with_its_reason(tmp_path, reason, change):
     assert f"FAIL {reason}:" in result.stdout
 
 
-def test_running_containers_match_config(tmp_path):
-    containers, procs = running_core()
+def test_bind_and_secret_inside_repo_pass(tmp_path):
+    def change(cfg):
+        add_volume("dev", f"{ROOT}/docs")(cfg)
+        top_level("secrets", "local", {"file": f"{ROOT}/README.md"})(cfg)
+
+    result = run(write_facts(tmp_path, mutated(change)))
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize(
+    ("dockerfile", "unpinned"),
+    [
+        ("FROM python:3.12-slim AS base\n", "python:3.12-slim"),
+        ("FROM --platform=linux/amd64 python:3.12-slim\n", "python:3.12-slim"),
+        ("from python@sha256:" + "a" * 64 + " as base\nFROM base AS dev\nFROM base2\n", "base2"),
+    ],
+)
+def test_unpinned_dockerfile_base_fails(tmp_path, dockerfile, unpinned):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Dockerfile").write_text(dockerfile, "utf-8")
+    result = run(write_facts(tmp_path, VALID), repo=repo)
+    assert result.returncode == 1
+    assert f"FAIL unpinned_image: dev builds FROM {unpinned}" in result.stdout
+
+
+def test_pinned_multistage_dockerfile_passes(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    pin = "@sha256:" + "b" * 64
+    (repo / "Dockerfile").write_text(
+        f"FROM maven{pin} AS maven\nFROM --platform=linux/amd64 python{pin} AS runtime\nFROM runtime AS dev\n",
+        "utf-8")
+    result = run(write_facts(tmp_path, VALID), repo=repo)
+    assert result.returncode == 0, result.stdout
+
+
+def test_running_demo_stack_passes(tmp_path):
+    containers, procs = running(DEMO)
     result = run(write_facts(tmp_path, VALID, containers, procs))
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "containers: 4 checked" in result.stdout
+    assert "containers: 8 checked" in result.stdout
+    assert "running dc total: 2.70 CPUs, 4800 MiB" in result.stdout
 
 
-def test_container_limit_differing_from_config_fails(tmp_path):
-    containers, procs = running_core()
-    containers[0]["HostConfig"]["Memory"] = 2 * 1024**3
+def test_dev_beside_the_demo_stack_is_over_budget(tmp_path):
+    containers, procs = running(DEMO + ["dev"])
     result = run(write_facts(tmp_path, VALID, containers, procs))
     assert result.returncode == 1
-    assert "FAIL container_limit_mismatch:" in result.stdout
+    assert "FAIL over_budget_running: dc containers hold 3.70 CPUs and 6080 MiB" in result.stdout
 
 
-def test_container_with_uncapped_swap_fails(tmp_path):
-    containers, procs = running_core()
-    containers[1]["HostConfig"]["MemorySwap"] = -1
+def test_other_dc_repo_containers_count_toward_the_budget(tmp_path):
+    containers, procs = running(DEMO)
+    other = container("probe", project="dc-other-repo", repo="other-repo")
+    other["HostConfig"]["NanoCpus"] = int(0.5e9)
+    containers.append(other)
     result = run(write_facts(tmp_path, VALID, containers, procs))
     assert result.returncode == 1
-    assert "FAIL swap_not_capped:" in result.stdout
+    assert "FAIL over_budget_running:" in result.stdout
+    assert "unknown_container" not in result.stdout
+
+
+def test_two_containers_of_one_service_are_each_checked(tmp_path):
+    first, second = container("producer", 1), container("producer", 2)
+    procs = [process_entry(first, uid=0), process_entry(second)]
+    result = run(write_facts(tmp_path, VALID, [first, second], procs))
+    assert result.returncode == 1
+    assert "FAIL container_user_mismatch: dc-streaming-reference-platform-producer-1 pid 10" in result.stdout
+
+
+@pytest.mark.parametrize("counter", ["max", "oom", "oom_kill"])
+def test_memory_limit_hit_fails(tmp_path, counter):
+    containers, procs = running(CORE)
+    procs[0]["memory_events"][counter] = 3
+    result = run(write_facts(tmp_path, VALID, containers, procs))
+    assert result.returncode == 1
+    assert f"FAIL memory_limit_hit: dc-streaming-reference-platform-kafka-1 memory.events {counter}=3" in result.stdout
+
+
+def test_missing_memory_events_fails(tmp_path):
+    containers, procs = running(CORE)
+    del procs[0]["memory_events"]
+    result = run(write_facts(tmp_path, VALID, containers, procs))
+    assert result.returncode == 1
+    assert "FAIL memory_limit_hit: dc-streaming-reference-platform-kafka-1 has no memory.events" in result.stdout
+
+
+def host_config(**changes):
+    def change(c):
+        c["HostConfig"].update(changes)
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("reason", "change"),
+    [
+        ("container_limit_mismatch", host_config(Memory=2 * 1024**3, MemorySwap=2 * 1024**3)),
+        ("swap_not_capped", host_config(MemorySwap=-1)),
+        ("privileged", host_config(Privileged=True)),
+        ("host_network", host_config(NetworkMode="host")),
+        ("shared_namespace", host_config(NetworkMode="container:abc")),
+        ("cap_add", host_config(CapAdd=["SYS_ADMIN"])),
+        ("host_namespace", host_config(PidMode="host")),
+        ("host_namespace", host_config(IpcMode="host")),
+        ("host_namespace", host_config(UTSMode="host")),
+        ("host_namespace", host_config(UsernsMode="host")),
+        ("host_namespace", host_config(CgroupnsMode="host")),
+        ("shared_namespace", host_config(PidMode="container:abc")),
+        ("security_opt", host_config(SecurityOpt=["seccomp=unconfined"])),
+        ("devices", host_config(Devices=[{"PathOnHost": "/dev/sda", "PathInContainer": "/dev/sda"}])),
+        ("devices", host_config(DeviceCgroupRules=["b 8:* rmw"])),
+        ("sysctls", host_config(Sysctls={"net.ipv4.ip_forward": "1"})),
+        ("cgroup_parent", host_config(CgroupParent="/system.slice")),
+        ("docker_socket", lambda c: c["Mounts"].append(
+            {"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock"})),
+        ("bind_outside_repo", lambda c: c["Mounts"].append({"Type": "bind", "Source": "/home", "Destination": "/h"})),
+        ("unlabelled", lambda c: c["Config"]["Labels"].pop("jobs.team")),
+        ("unknown_container", lambda c: c["Config"]["Labels"].update({"com.docker.compose.service": "redis"})),
+    ],
+)
+def test_running_container_violation_fails(tmp_path, reason, change):
+    containers, procs = running(CORE)
+    change(containers[2])
+    result = run(write_facts(tmp_path, VALID, containers, procs))
+    assert result.returncode == 1
+    assert f"FAIL {reason}:" in result.stdout
 
 
 def test_process_running_as_another_uid_fails(tmp_path):
-    containers, procs = running_core()
+    containers, procs = running(CORE)
     procs[1]["procs"][0]["uid"] = 0
     result = run(write_facts(tmp_path, VALID, containers, procs))
     assert result.returncode == 1
     assert "FAIL container_user_mismatch:" in result.stdout
 
 
-def test_privileged_container_fails(tmp_path):
-    containers, procs = running_core()
-    containers[2]["HostConfig"]["Privileged"] = True
-    result = run(write_facts(tmp_path, VALID, containers, procs))
+def test_container_without_process_facts_fails(tmp_path):
+    containers, procs = running(CORE)
+    result = run(write_facts(tmp_path, VALID, containers, procs[1:]))
     assert result.returncode == 1
-    assert "FAIL privileged:" in result.stdout
+    assert "FAIL container_user_mismatch: dc-streaming-reference-platform-kafka-1 has no process facts" in result.stdout
 
 
-def test_negative_controls_must_fail_for_their_reason(tmp_path):
-    negatives = {
-        "privileged": mutated(svc("postgres", privileged=True)),
-        "docker_socket": mutated(mount_socket),
-    }
+def test_missing_negative_control_fails(tmp_path):
+    negatives = no_negatives()
+    del negatives["privileged"]
     result = run(write_facts(tmp_path, VALID, negatives=negatives))
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "negative privileged: failed as expected" in result.stdout
-    assert "negative docker_socket: failed as expected" in result.stdout
+    assert result.returncode == 1
+    assert "FAIL negative_missing: privileged" in result.stdout
+
+
+def test_no_negative_directory_fails(tmp_path):
+    result = run(write_facts(tmp_path, VALID, negatives=None))
+    assert result.returncode == 1
+    assert "FAIL negative_missing:" in result.stdout
 
 
 def test_negative_control_that_passes_fails_the_check(tmp_path):
-    result = run(write_facts(tmp_path, VALID, negatives={"privileged": VALID}))
+    negatives = {**no_negatives(), "privileged": VALID}
+    result = run(write_facts(tmp_path, VALID, negatives=negatives))
     assert result.returncode == 1
     assert "negative privileged: NOT rejected" in result.stdout
 
 
 def test_negative_control_failing_for_another_reason_fails_the_check(tmp_path):
-    negatives = {"privileged": mutated(mount_socket)}
+    negatives = {**no_negatives(), "privileged": mutated(add_volume("dev", "/var/run/docker.sock"))}
     result = run(write_facts(tmp_path, VALID, negatives=negatives))
     assert result.returncode == 1
     assert "negative privileged: NOT rejected" in result.stdout

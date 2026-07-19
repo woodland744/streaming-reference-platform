@@ -1,0 +1,15 @@
+# Negative control: a host directory outside the repo, smuggled in as a named volume.
+services:
+  dev:
+    volumes:
+      - etc:/host-etc
+volumes:
+  etc:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /etc
+    labels:
+      jobs.team: dc
+      jobs.repo: streaming-reference-platform

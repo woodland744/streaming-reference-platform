@@ -3,12 +3,12 @@
 Reads a facts directory written on the host by scripts/docker_facts.sh:
   compose.json      `docker compose --profile '*' config --format json`
   host.json         host uid, gid and repo path
-  containers.json   `docker inspect` of this repo's running containers ([] when none)
-  processes.jsonl   per container: uid and RSS of every process in its cgroup
+  containers.json   `docker inspect` of every running jobs.team=dc container ([] when none)
+  processes.jsonl   per container: memory.events and the uid and RSS of every process
   negative/*.json   rendered negative controls, each named after the reason it must fail with
 
 Prints one `FAIL <reason>: <detail>` line per violation and exits 1 if any rule fails or
-any negative control is not rejected for its reason.
+any required negative control is missing or not rejected for its reason.
 """
 
 import argparse
@@ -21,9 +21,9 @@ from facts import read_json, read_processes
 PROJECT = "dc-streaming-reference-platform"
 LABELS = {"jobs.team": "dc", "jobs.repo": "streaming-reference-platform"}
 
-# KTD2: service -> (profile, user). "host" is the host uid:gid.
+# KTD2: service -> (profile, user). "host" is the host uid:gid; other users are the image's own.
 POLICY = {
-    "kafka": ("core", "host"),
+    "kafka": ("core", "appuser"),
     "flink-jobmanager": ("core", "flink"),
     "flink-taskmanager": ("core", "flink"),
     "postgres": ("core", "postgres"),
@@ -36,7 +36,7 @@ POLICY = {
     "dev": ("tools", "host"),
 }
 # Process uids of the image users, as the official images define them.
-IMAGE_UIDS = {"flink": 9999, "postgres": 999, "nobody": 65534}
+IMAGE_UIDS = {"appuser": 1000, "flink": 9999, "postgres": 999, "nobody": 65534}
 
 CORE = ["kafka", "flink-jobmanager", "flink-taskmanager", "postgres"]
 COMBINATIONS = {
@@ -46,6 +46,26 @@ COMBINATIONS = {
 }
 BUDGET_CPUS = 3.0
 BUDGET_MIB = 5 * 1024
+
+# Every negative control a passing run must have rejected (tests/infra/negative/<reason>.yaml).
+REQUIRED_NEGATIVES = {"bind_outside_repo", "cap_add", "docker_socket", "host_network", "over_budget",
+                      "privileged", "swap_not_capped", "unlabelled", "user_mismatch"}
+
+# Service keys this stack uses. Anything else is rejected, so a new isolation-relevant key
+# cannot pass unnoticed; the keys below it get their own named reasons.
+ALLOWED_KEYS = {"build", "command", "cpus", "depends_on", "entrypoint", "environment", "healthcheck",
+                "image", "init", "labels", "mem_limit", "memswap_limit", "networks", "ports", "profiles",
+                "restart", "user", "volumes", "working_dir"}
+NAMESPACE_KEYS = ("network_mode", "pid", "ipc", "uts", "userns_mode", "cgroup")
+NAMED_KEYS = {"privileged": "privileged", "cap_add": "cap_add", "security_opt": "security_opt",
+              "devices": "devices", "device_cgroup_rules": "devices", "sysctls": "sysctls",
+              "cgroup_parent": "cgroup_parent"}
+# Running-container equivalents in `docker inspect` HostConfig.
+NAMESPACE_MODES = ("NetworkMode", "PidMode", "IpcMode", "UTSMode", "UsernsMode", "CgroupnsMode")
+PRIVATE_MODES = {"", "private", "shareable", "default", "bridge"}
+NAMED_HOST_CONFIG = {"CapAdd": "cap_add", "SecurityOpt": "security_opt", "Devices": "devices",
+                     "DeviceCgroupRules": "devices", "Sysctls": "sysctls", "CgroupParent": "cgroup_parent"}
+MEMORY_EVENTS = ("max", "oom", "oom_kill")
 
 FROM_LINE = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE | re.MULTILINE)
 
@@ -62,11 +82,21 @@ def inside(path, root):
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-def check_mount(fail, where, kind, source, target, repo_root):
+def check_host_path(fail, where, source, target, repo_root):
+    """A mount of a host path: only the repo, never the Docker socket."""
     if is_socket(source) or is_socket(target):
         fail("docker_socket", f"{where} mounts {source}")
-    elif kind == "bind" and not inside(source, repo_root):
+    elif not inside(source or "", repo_root):
         fail("bind_outside_repo", f"{where} binds {source}")
+
+
+def namespace_reason(value):
+    """None for a private namespace, else the reason a shared one fails with."""
+    if value == "host":
+        return "host_namespace"
+    if value.startswith(("container:", "service:")):
+        return "shared_namespace"
+    return None
 
 
 def dockerfile_unpinned(repo, dockerfile):
@@ -77,6 +107,38 @@ def dockerfile_unpinned(repo, dockerfile):
         if alias:
             stages.add(alias)
     return unpinned
+
+
+def check_top_level(fail, config, repo_root):
+    for kind in ("volumes", "networks"):
+        for name, spec in (config.get(kind) or {}).items():
+            if not labelled(spec.get("labels")):
+                fail("unlabelled", f"{kind[:-1]} {name}")
+    # A local volume with a device option, or o=bind, mounts that host path.
+    for name, spec in (config.get("volumes") or {}).items():
+        opts = spec.get("driver_opts") or {}
+        if "device" in opts or "bind" in str(opts.get("o", "")).split(","):
+            check_host_path(fail, f"volume {name}", opts.get("device"), None, repo_root)
+    for kind in ("secrets", "configs"):
+        for name, spec in (config.get(kind) or {}).items():
+            if "file" in spec:
+                check_host_path(fail, f"{kind[:-1]} {name}", spec["file"], None, repo_root)
+
+
+def check_service_isolation(fail, name, svc, repo_root):
+    for key in sorted(set(svc) - ALLOWED_KEYS):
+        value = svc[key]
+        if key in NAMESPACE_KEYS:
+            reason = "host_network" if key == "network_mode" and value == "host" else namespace_reason(value)
+            fail(reason or "disallowed_key", f"{name} {key}: {value}")
+        elif key in NAMED_KEYS:
+            if value:
+                fail(NAMED_KEYS[key], f"{name} {key}: {value}")
+        else:
+            fail("disallowed_key", f"{name} sets {key}")
+    for mount in svc.get("volumes") or []:
+        if mount.get("type") == "bind" or is_socket(mount.get("source")):
+            check_host_path(fail, name, mount.get("source"), mount.get("target"), repo_root)
 
 
 def check_config(config, host, repo):
@@ -91,11 +153,7 @@ def check_config(config, host, repo):
     services = config.get("services", {})
     for name in sorted(set(POLICY) - set(services)):
         fail("missing_service", name)
-
-    for kind in ("volumes", "networks"):
-        for name, spec in (config.get(kind) or {}).items():
-            if not labelled(spec.get("labels")):
-                fail("unlabelled", f"{kind[:-1]} {name}")
+    check_top_level(fail, config, host["repo_root"])
 
     expected_users = {"host": f"{host['uid']}:{host['gid']}", **{u: u for u in IMAGE_UIDS}}
     for name, svc in sorted(services.items()):
@@ -113,18 +171,7 @@ def check_config(config, host, repo):
             fail("swap_not_capped", f"{name} memswap_limit {svc.get('memswap_limit')} != mem_limit {svc['mem_limit']}")
         if svc.get("user") != expected_users[user]:
             fail("user_mismatch", f"{name} runs as {svc.get('user')!r}, expected {expected_users[user]!r}")
-        if svc.get("privileged"):
-            fail("privileged", name)
-        if svc.get("network_mode") == "host":
-            fail("host_network", name)
-        for ns in ("pid", "ipc"):
-            if svc.get(ns) == "host":
-                fail("host_namespace", f"{name} {ns}: host")
-        if svc.get("cap_add"):
-            fail("cap_add", f"{name} adds {svc['cap_add']}")
-        for mount in svc.get("volumes") or []:
-            check_mount(fail, name, mount.get("type"), mount.get("source"), mount.get("target"),
-                        host["repo_root"])
+        check_service_isolation(fail, name, svc, host["repo_root"])
         if "build" in svc:
             for image in dockerfile_unpinned(repo, svc["build"].get("dockerfile", "Dockerfile")):
                 fail("unpinned_image", f"{name} builds FROM {image}")
@@ -143,51 +190,100 @@ def check_config(config, host, repo):
     return violations, totals
 
 
+def check_container_isolation(fail, name, hc, mounts, repo_root):
+    if hc.get("Privileged"):
+        fail("privileged", f"container {name}")
+    for mode in NAMESPACE_MODES:
+        value = hc.get(mode) or ""
+        if mode == "NetworkMode" and value == "host":
+            fail("host_network", f"container {name}")
+        elif value not in PRIVATE_MODES and not (mode == "NetworkMode" and value.startswith(PROJECT)):
+            fail(namespace_reason(value) or "shared_namespace", f"container {name} {mode}: {value}")
+    for field, reason in NAMED_HOST_CONFIG.items():
+        if hc.get(field):
+            fail(reason, f"container {name} {field}: {hc[field]}")
+    for mount in mounts:
+        if mount.get("Type") == "bind" or is_socket(mount.get("Source")):
+            check_host_path(fail, f"container {name}", mount.get("Source"), mount.get("Destination"), repo_root)
+
+
 def check_containers(config, host, containers, processes):
+    """Our containers against their compose service; every dc container against the budget."""
     violations = []
 
     def fail(reason, detail):
         violations.append((reason, detail))
 
     services = config.get("services", {})
+    total_cpus = total_mib = 0.0
+    ours = 0
     for c in containers:
+        hc = c["HostConfig"]
+        cpus, mem = hc.get("NanoCpus") / 1e9, hc.get("Memory")
+        total_cpus += cpus
+        total_mib += mem / 1024**2
         labels = c["Config"].get("Labels") or {}
+        if labels.get("com.docker.compose.project") != PROJECT:
+            continue  # another dc repo: it counts toward the track budget only
+        ours += 1
         name = c["Name"].lstrip("/")
         service = labels.get("com.docker.compose.service")
         if not labelled(labels):
             fail("unlabelled", f"container {name}")
-        if labels.get("com.docker.compose.project") != PROJECT or service not in POLICY:
+        if service not in POLICY:
             fail("unknown_container", name)
             continue
-        hc = c["HostConfig"]
         svc = services.get(service, {})
-        cpus, mem = hc.get("NanoCpus") / 1e9, hc.get("Memory")
         if abs(cpus - float(svc.get("cpus") or 0)) > 1e-9 or mem != int(svc.get("mem_limit") or 0):
             fail("container_limit_mismatch",
                  f"{name} runs with {cpus} CPUs / {mem} bytes, compose says "
                  f"{svc.get('cpus')} / {svc.get('mem_limit')}")
         if hc.get("MemorySwap") != mem:
             fail("swap_not_capped", f"{name} swap limit {hc.get('MemorySwap')} != memory limit {mem}")
-        if hc.get("Privileged"):
-            fail("privileged", f"container {name}")
-        if hc.get("NetworkMode") == "host":
-            fail("host_network", f"container {name}")
-        if hc.get("CapAdd"):
-            fail("cap_add", f"container {name} adds {hc['CapAdd']}")
-        for mount in c.get("Mounts") or []:
-            check_mount(fail, f"container {name}", mount.get("Type"), mount.get("Source"),
-                        mount.get("Destination"), host["repo_root"])
+        check_container_isolation(fail, name, hc, c.get("Mounts") or [], host["repo_root"])
+
+        entry = processes.get(c["Id"])
+        if not entry:
+            fail("container_user_mismatch", f"{name} has no process facts")
+            continue
         user = POLICY[service][1]
         want_uid = host["uid"] if user == "host" else IMAGE_UIDS[user]
-        procs = processes.get(service)
-        if not procs:
-            fail("container_user_mismatch", f"{name} has no process facts")
-        for proc in procs or []:
+        for proc in entry["procs"]:
             if proc["uid"] != want_uid:
                 fail("container_user_mismatch",
                      f"{name} pid {proc['pid']} ({proc['name']}) runs as uid {proc['uid']}, "
                      f"expected {want_uid}")
-    return violations
+        events = entry.get("memory_events")
+        if not events:
+            fail("memory_limit_hit", f"{name} has no memory.events")
+        for counter in MEMORY_EVENTS:
+            if events and events.get(counter):
+                fail("memory_limit_hit", f"{name} memory.events {counter}={events[counter]}")
+
+    if total_cpus > BUDGET_CPUS + 1e-9 or total_mib > BUDGET_MIB:
+        fail("over_budget_running", f"dc containers hold {total_cpus:.2f} CPUs and {total_mib:.0f} MiB "
+                                    f"(budget {BUDGET_CPUS:.2f} CPUs, {BUDGET_MIB} MiB)")
+    return violations, ours, (total_cpus, total_mib)
+
+
+def check_negatives(facts, host, repo):
+    """Each required negative control must exist and fail for the reason it is named after."""
+    ok = True
+    negative_dir = facts / "negative"
+    found_files = {p.stem: p for p in negative_dir.glob("*.json")} if negative_dir.is_dir() else {}
+    for reason in sorted(REQUIRED_NEGATIVES - set(found_files)):
+        print(f"FAIL negative_missing: {reason}")
+        ok = False
+    for reason, path in sorted(found_files.items()):
+        found = check_config(read_json(path), host, repo)[0]
+        details = [d for r, d in found if r == reason]
+        if details:
+            print(f"negative {reason}: failed as expected ({details[0]})")
+        else:
+            got = sorted({r for r, _ in found}) or ["nothing"]
+            print(f"negative {reason}: NOT rejected for {reason} (got {', '.join(got)})")
+            ok = False
+    return ok
 
 
 def main(argv=None):
@@ -200,31 +296,21 @@ def main(argv=None):
         host = read_json(args.facts / "host.json")
         config = read_json(args.facts / "compose.json")
         containers = read_json(args.facts / "containers.json")
-        processes = {service: entry["procs"] for service, entry in read_processes(args.facts).items()}
+        processes = read_processes(args.facts)
     except (OSError, ValueError, KeyError) as exc:
         print(f"ERROR reading facts: {exc}", file=sys.stderr)
         return 2
 
     violations, totals = check_config(config, host, args.repo)
-    violations += check_containers(config, host, containers, processes)
-    for combo, (cpus, mib) in totals.items():
-        print(f"{combo}: {cpus:.2f} CPUs, {mib:.0f} MiB")
-    print(f"containers: {len(containers)} checked")
+    running, ours, (cpus, mib) = check_containers(config, host, containers, processes)
+    violations += running
+    for combo, (combo_cpus, combo_mib) in totals.items():
+        print(f"{combo}: {combo_cpus:.2f} CPUs, {combo_mib:.0f} MiB")
+    print(f"containers: {ours} checked")
+    print(f"running dc total: {cpus:.2f} CPUs, {mib:.0f} MiB")
     for reason, detail in violations:
         print(f"FAIL {reason}: {detail}")
-    ok = not violations
-
-    negative_dir = args.facts / "negative"
-    for path in sorted(negative_dir.glob("*.json")) if negative_dir.is_dir() else []:
-        reason = path.stem
-        found = check_config(read_json(path), host, args.repo)[0]
-        details = [d for r, d in found if r == reason]
-        if details:
-            print(f"negative {reason}: failed as expected ({details[0]})")
-        else:
-            got = sorted({r for r, _ in found}) or ["nothing"]
-            print(f"negative {reason}: NOT rejected for {reason} (got {', '.join(got)})")
-            ok = False
+    ok = check_negatives(args.facts, host, args.repo) and not violations
 
     print("check_compose: " + ("passed" if ok else "failed"))
     return 0 if ok else 1

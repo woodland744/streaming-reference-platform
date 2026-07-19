@@ -26,8 +26,10 @@ dbt, psql) runs in containers built from `Dockerfile`; image pins are listed in
 
 `make demo`, `verify`, `scenario`, `analytics-demo`, `warehouse-run`, `warehouse-backfill`
 and `benchmark-query` print "not yet implemented" and exit 2 until their milestone lands.
-Commands that start `dev` refuse to run while another `dev` container of this repo is running
-and write their output to `docs/evidence/raw/<name>-<timestamp>.log`.
+Commands that start `dev` stop the analytics and ops services first, then run through
+`scripts/run_exclusive.sh`: it holds a lock for the whole command, refuses while another
+`dev` container of this repo runs or when the running DC containers plus `dev` would exceed
+3 CPUs / 5120 MiB of limits, and writes output to `docs/evidence/raw/<name>-<timestamp>.log`.
 
 ## Services and addresses
 

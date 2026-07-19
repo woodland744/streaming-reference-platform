@@ -33,24 +33,28 @@ up-core:
 down:
 	$(COMPOSE) --profile '*' down -v
 
-# dev only runs beside core (the test combination), so the analytics and ops services stop first.
+# dev only runs beside core (the test combination), so every analytics and ops service stops
+# first; the list comes from the profiles, so a new service there is stopped too.
+# scripts/run_exclusive.sh still refuses if the running dc containers plus dev exceed the budget.
 stop-extras:
-	$(COMPOSE) $(DEMO_PROFILES) stop warehouse-runner dashboard prometheus grafana
+	$(COMPOSE) --profile analytics --profile ops stop $$($(COMPOSE) --profile analytics --profile ops config --services)
 
+# One facts directory per make run; targets in the same run (make ci) share it.
 facts:
-	bash scripts/docker_facts.sh $(FACTS)
+	test -d $(FACTS) || bash scripts/docker_facts.sh $(FACTS)
 
 check-compose: facts stop-extras
 	$(EXCLUSIVE) check-compose -- $(DEV) python scripts/check_compose.py --facts $(FACTS)
 
-test-py: stop-extras
-	$(EXCLUSIVE) test-py -- $(DEV) python -m pytest
+# The compose tests read the live `docker compose config` from the facts directory.
+test-py: stop-extras up-core facts
+	$(EXCLUSIVE) test-py -- $(DEV) env SRP_FACTS=$(FACTS) python -m pytest
 
 test-java: stop-extras
 	$(EXCLUSIVE) test-java -- $(DEV) mvn -B -f flink/pom.xml test
 
-test-host:
-	bash tests/infra/test_run_exclusive.sh
+test-host: stop-extras up-core
+	$(EXCLUSIVE) test-host -- bash tests/infra/test_run_exclusive.sh
 
 evidence-header: stop-extras
 	$(EXCLUSIVE) evidence-header -- $(DEV) python scripts/evidence.py header --postgres \
@@ -59,14 +63,14 @@ evidence-header: stop-extras
 # Local CI (R41): each step must exit 0 before the next runs, so the header lists them as passed.
 ci: stop-extras up-core
 	$(MAKE) check-compose FACTS=$(FACTS)
-	$(MAKE) test-py
+	$(MAKE) test-py FACTS=$(FACTS)
 	$(MAKE) test-java
 	$(MAKE) test-host
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
 		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed"
 
-lock:
-	$(COMPOSE) run --rm --no-deps -e HOME=/tmp dev sh -c 'pip install -q --user uv==0.13.0 && \
+lock: stop-extras
+	$(EXCLUSIVE) lock -- $(COMPOSE) run --rm --no-deps -e HOME=/tmp dev sh -c 'pip install -q --user uv==0.13.0 && \
 		/tmp/.local/bin/uv pip compile --quiet --generate-hashes --python-version 3.12 \
 		--python-platform x86_64-unknown-linux-gnu --no-header -o requirements.lock requirements.in'
 

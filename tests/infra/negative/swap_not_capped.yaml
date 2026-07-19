@@ -1,0 +1,4 @@
+# Negative control: swap allowed beyond the memory limit.
+services:
+  kafka:
+    memswap_limit: 1536m

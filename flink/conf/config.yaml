@@ -24,6 +24,10 @@ parallelism:
   default: 1
 rest:
   address: 0.0.0.0
+# Jobs are submitted from the job image, never by uploading jars through the UI (KTD25).
+web:
+  submit:
+    enable: false
 state:
   backend:
     type: hashmap

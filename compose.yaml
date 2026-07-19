@@ -47,7 +47,8 @@ services:
   kafka:
     image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
     profiles: [core]
-    user: "${UID:-1000}:${GID:-1000}"
+    # The image's own appuser (uid 1000) owns /var/lib/kafka, whatever the host uid is (KTD20).
+    user: appuser
     cpus: 0.40
     mem_limit: 768m
     memswap_limit: 768m
@@ -96,7 +97,9 @@ services:
       POSTGRES_USER: postgres
       # Local-only bootstrap credential; the port is never published.
       POSTGRES_PASSWORD: postgres-local
-    command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
+    # shared_buffers and max_connections are pinned so the 384m limit holds under load (KTD24).
+    command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC",
+              "-c", "shared_buffers=96MB", "-c", "max_connections=40"]
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:

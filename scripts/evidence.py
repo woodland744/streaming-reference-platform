@@ -102,25 +102,26 @@ def fixture_hashes():
 
 
 def services(facts):
-    """Per running service: limits, configured user, process uids, RSS and image digest."""
+    """Per running container: limits, configured user, process uids, memory and image digest."""
     images = {img["Id"]: img for img in read_json(facts / "images.json")}
     procs = read_processes(facts)
     result = {}
     for c in read_json(facts / "containers.json"):
-        name = c["Config"]["Labels"].get("com.docker.compose.service", c["Name"])
         image = images.get(c["Image"], {})
-        proc = procs.get(name, {})
-        result[name] = {
+        entry = procs.get(c["Id"], {})
+        result[c["Name"].lstrip("/")] = {
+            "service": c["Config"]["Labels"].get("com.docker.compose.service"),
             "image": c["Config"]["Image"],
             "image_id": c["Image"],
             "repo_digests": image.get("RepoDigests", []),
             "user": c["Config"]["User"],
-            "process_uids": sorted({p["uid"] for p in proc.get("procs", [])}),
+            "process_uids": sorted({p["uid"] for p in entry.get("procs", [])}),
             "cpus": c["HostConfig"]["NanoCpus"] / 1e9,
             "memory_limit_mib": c["HostConfig"]["Memory"] / 1024**2,
             "swap_limit_mib": c["HostConfig"]["MemorySwap"] / 1024**2,
-            "cgroup_memory_current_mib": round(int(proc.get("memory_current", 0)) / 1024**2, 1),
-            "rss_mib": round(sum(p["rss_kb"] for p in proc.get("procs", [])) / 1024, 1),
+            "cgroup_memory_current_mib": round(int(entry.get("memory_current", 0)) / 1024**2, 1),
+            "memory_events": entry.get("memory_events"),
+            "rss_mib": round(sum(p["rss_kb"] for p in entry.get("procs", [])) / 1024, 1),
             "health": (c["State"].get("Health") or {}).get("Status"),
         }
     return result
