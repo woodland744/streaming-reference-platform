@@ -1,6 +1,7 @@
 ---
 title: Docker's default swap allowance hides a container that has outgrown its memory limit
 date: 2026-10-12
+last_updated: 2026-10-12
 category: performance-issues
 module: compose stack and check_compose
 problem_type: performance_issue
@@ -27,7 +28,7 @@ The track budget (about 3 CPUs and 5 GB) is enforced through each service's `mem
 - In the first M0 measurement (`docs/evidence/raw/facts-m0-demo-20261012T050803Z/`), Grafana's cgroup `memory.current` was 266,268,672 bytes (253.9 MiB) against `memory.max` 268,435,456 (256 MiB). Its health check still passed.
 - `docker stats` for the same container in the same snapshot reported `228.9MiB / 256MiB` (89%). The CLI subtracts inactive file cache, so it showed headroom that the cgroup did not have.
 - `docker inspect` in that snapshot reported `HostConfig.MemorySwap` at exactly twice `HostConfig.Memory` for every service (for Grafana, 536,870,912 against 268,435,456). The compose file set only `mem_limit`.
-- The implementer read the cgroup counters by hand and recorded 2,711 `memory.events` `max` hits and about 78 MB swapped for Grafana (`docs/evidence/m0.md`, "Deviations from the plan"). The automated facts collection did not capture these counters.
+- Reproduced after the M0 review with Grafana's original settings (256m, default swap) and only core beside it: after 120 s its cgroup showed `memory.peak` 268,439,552 bytes against the 268,435,456 limit, `memory.swap.current` 36,614,144 and `memory.events` `max 1100`, with `oom` and `oom_kill` still 0 (`docs/evidence/m0.md`, "Live breach check"). The process kept running and healthy throughout. An earlier hand-read figure of 2,711 `max` hits and 78 MB swapped was never saved and is withdrawn (`docs/evidence/m0.md`, "Corrections").
 
 ## What Didn't Work
 
@@ -54,12 +55,13 @@ With cgroup v2, `memory.max` caps RAM and `memory.swap.max` caps swap separately
 
 ## Prevention
 
-- Every compose service in this workspace that sets `mem_limit` should also set `memswap_limit` to the same value. The KW, JH and CH compose files set `mem_limit` without `memswap_limit` as of this writing, so each of their services may also use swap equal to its limit.
+- Every compose service in this workspace that sets `mem_limit` should also set `memswap_limit` to the same value. As of 2026-10-12, JH's `workflow-management-app` caps swap on every service and checks it, and so does KW's `llm-evaluation-platform`; KW's `agentic-code-reviewer` and CH's `cloud-developer-platform` set `mem_limit` without `memswap_limit`.
 - A budget check should read the effective limits from `docker inspect` (`Memory` and `MemorySwap`) and fail when they differ, not only check that `mem_limit` is set.
-- Memory evidence should come from the cgroup (`memory.current`, plus `memory.events` `max` and `oom_kill`), not from `docker stats`. `scripts/docker_facts.sh` records `memory.max` and `memory.current` but not `memory.events`. Adding that file to the facts would let a check fail on `max` hits during a measured run instead of relying on a hand read.
+- Memory evidence should come from the cgroup (`memory.current`, plus `memory.events` `max`, `oom` and `oom_kill`), not from `docker stats`. `scripts/docker_facts.sh:75` collects those counters per container and `check_compose` fails `memory_limit_hit` when any is above zero (`scripts/check_compose.py:258-261`). A hand read that is not saved is not evidence: the first figures for this breach had to be withdrawn.
 - Size services at the current version's measured idle footprint plus load headroom, and take any increase from another service so the track total stays fixed.
 
 ## Related Issues
 
 - `KW/agentic-code-reviewer/docs/solutions/workflow-issues/evidence-must-prove-what-it-claims.md` (workspace path): the same failure family, where a check passed while the condition it claimed was not in force.
-- Plan KTD2, KTD17 and KTD18 in `docs/plans/2026-10-12-0436-feat-streaming-reference-platform-plan.md`.
+- `docs/solutions/workflow-issues/compose-checks-must-judge-the-running-stack-in-total.md`: the sibling lesson, that limits and isolation have to be checked on everything running, in total, against an allowlist.
+- Plan KTD2, KTD17, KTD18 and KTD26 in `docs/plans/2026-10-12-0436-feat-streaming-reference-platform-plan.md`.
