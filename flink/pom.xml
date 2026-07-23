@@ -17,6 +17,7 @@
     <flink.kafka.version>5.0.0-2.2</flink.kafka.version>
     <postgresql.version>42.7.14</postgresql.version>
     <junit.version>5.13.4</junit.version>
+    <jackson.version>2.20.0</jackson.version>
   </properties>
 
   <dependencies>
@@ -36,6 +37,12 @@
       <artifactId>postgresql</artifactId>
       <version>${postgresql.version}</version>
     </dependency>
+    <!-- Streaming parser only; dc.srp.contract.SafeJson builds the values itself. -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-core</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -45,6 +52,13 @@
   </dependencies>
 
   <build>
+    <!-- The contract files are the single source for both languages (KTD4). -->
+    <resources>
+      <resource>
+        <directory>${project.basedir}/../contracts</directory>
+        <targetPath>contracts</targetPath>
+      </resource>
+    </resources>
     <pluginManagement>
       <plugins>
         <plugin>

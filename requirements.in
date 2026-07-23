@@ -2,6 +2,7 @@
 confluent-kafka==2.16.0
 dbt-core==1.12.5
 dbt-postgres==1.11.0
+jsonschema==4.26.0
 prometheus-client==0.26.0
 psycopg[binary]==3.3.6
 pytest==9.1.1

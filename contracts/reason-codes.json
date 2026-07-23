@@ -1,0 +1,14 @@
+{
+  "description": "Closed reason-code sets (R20, R42). Ingestion reasons come from the contract validators (invalid_contract, unknown_schema_version, status_type_mismatch) or from the database ingestion function (the others). Fee reasons come from source loading and the warehouse build.",
+  "ingestion": [
+    "invalid_contract",
+    "unknown_schema_version",
+    "status_type_mismatch",
+    "event_id_conflict",
+    "revision_conflict",
+    "revision_duplicate",
+    "restore_after_delete"
+  ],
+  "contract": ["invalid_contract", "unknown_schema_version", "status_type_mismatch"],
+  "fee": ["over_reversal", "reversal_mismatch", "fee_entry_conflict"]
+}
