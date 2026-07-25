@@ -24,7 +24,7 @@ class FixtureContractTest {
 
   @SuppressWarnings("unchecked")
   private static Map<String, Object> read(Path path) throws IOException, SafeJson.InvalidJsonException {
-    return (Map<String, Object>) SafeJson.parse(Files.readAllBytes(path), 1 << 20);
+    return (Map<String, Object>) SafeJson.parse(Files.readAllBytes(path), SafeJson.MAX_FILE_BYTES);
   }
 
   @SuppressWarnings("unchecked")

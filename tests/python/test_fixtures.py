@@ -39,7 +39,7 @@ def test_every_fixture_file_is_safe_json():
     files = [*(REPO / "scenarios").rglob("*.json"), *(REPO / "booking-analytics/fixtures").rglob("*.json")]
     assert files
     for path in files:
-        canonical.parse(path.read_bytes(), max_bytes=scenarios.MAX_FIXTURE_BYTES)
+        canonical.parse(path.read_bytes(), canonical.MAX_FILE_BYTES)
 
 
 @pytest.mark.parametrize("name", NAMES)

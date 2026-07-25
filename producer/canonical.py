@@ -14,6 +14,7 @@ import json
 import rfc8785
 
 MAX_EVENT_BYTES = 16 * 1024
+MAX_FILE_BYTES = 1 << 20  # contract and fixture files
 MAX_DEPTH = 32
 MAX_SAFE_INTEGER = 2**53 - 1
 BUSINESS_EXCLUDED = ("event_id", "emitted_at")

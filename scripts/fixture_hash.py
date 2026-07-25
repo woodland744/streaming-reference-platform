@@ -23,7 +23,7 @@ def compute():
     files = {}
     for root in ROOTS:
         for path in (REPO / root).rglob("*.json"):
-            value = canonical.parse(path.read_bytes(), max_bytes=1 << 20)
+            value = canonical.parse(path.read_bytes(), canonical.MAX_FILE_BYTES)
             files[path.relative_to(REPO).as_posix()] = canonical.sha256_hex(canonical.canonical_bytes(value))
     files = dict(sorted(files.items()))  # code-point order, independent of the locale's collation
     return {"files": files, "manifest_sha256": canonical.sha256_hex(canonical.canonical_bytes(files))}

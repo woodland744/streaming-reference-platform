@@ -29,7 +29,7 @@ class ContractVectorsTest {
       if (in == null) {
         throw new IOException("missing resource " + path);
       }
-      return (Map<String, Object>) SafeJson.parse(in.readAllBytes(), 1 << 20);
+      return (Map<String, Object>) SafeJson.parse(in.readAllBytes(), SafeJson.MAX_FILE_BYTES);
     }
   }
 

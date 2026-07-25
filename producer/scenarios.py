@@ -11,14 +11,13 @@ from producer import canonical
 REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "scenarios"
 ANALYTICS = REPO / "booking-analytics/fixtures"
-MAX_FIXTURE_BYTES = 1 << 20
 OPEN_INTERVAL_END = "9999-12-31T00:00:00.000000Z"
 CONTRACT_REASONS = frozenset(
-    canonical.parse((REPO / "contracts/reason-codes.json").read_bytes(), MAX_FIXTURE_BYTES)["contract"])
+    canonical.parse((REPO / "contracts/reason-codes.json").read_bytes(), canonical.MAX_FILE_BYTES)["contract"])
 
 
 def _read(path):
-    return canonical.parse(path.read_bytes(), MAX_FIXTURE_BYTES)
+    return canonical.parse(path.read_bytes(), canonical.MAX_FILE_BYTES)
 
 
 def names():

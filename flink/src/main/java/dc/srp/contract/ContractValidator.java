@@ -10,6 +10,7 @@ import java.time.format.ResolverStyle;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -32,6 +33,7 @@ public final class ContractValidator {
   private static final List<String> TIMESTAMP_FIELDS = List.of("event_time", "emitted_at", "booked_at");
   private static final DateTimeFormatter TIMESTAMP =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS'Z'").withResolverStyle(ResolverStyle.STRICT);
+  private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
   private static final Set<String> ANNOTATIONS = Set.of(
       "$schema", "$id", "title", "description", "$defs", "x-status-by-event-type");
 
@@ -43,7 +45,7 @@ public final class ContractValidator {
       if (in == null) {
         throw new IllegalStateException("missing contract resource " + resource);
       }
-      return (Map<String, Object>) SafeJson.parse(in.readAllBytes(), 1 << 20);
+      return (Map<String, Object>) SafeJson.parse(in.readAllBytes(), SafeJson.MAX_FILE_BYTES);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     } catch (SafeJson.InvalidJsonException e) {
@@ -107,7 +109,7 @@ public final class ContractValidator {
         };
         case "enum" -> ((List<Object>) arg).contains(value);
         case "const" -> arg.equals(value);
-        case "pattern" -> !(value instanceof String s) || Pattern.compile((String) arg).matcher(s).find();
+        case "pattern" -> !(value instanceof String s) || PATTERNS.computeIfAbsent((String) arg, Pattern::compile).matcher(s).find();
         case "minimum" -> !(value instanceof Long n) || n >= (Long) arg;
         case "maximum" -> !(value instanceof Long n) || n <= (Long) arg;
         case "required" -> !(value instanceof Map<?, ?> m) || m.keySet().containsAll((List<Object>) arg);

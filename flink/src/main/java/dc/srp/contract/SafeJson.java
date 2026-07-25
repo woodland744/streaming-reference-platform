@@ -23,6 +23,8 @@ import java.util.Map;
 public final class SafeJson {
 
   public static final int MAX_EVENT_BYTES = 16 * 1024;
+  /** Limit for contract and fixture files. */
+  public static final int MAX_FILE_BYTES = 1 << 20;
   public static final int MAX_DEPTH = 32;
   public static final long MAX_SAFE_INTEGER = (1L << 53) - 1;
   private static final char BYTE_ORDER_MARK = (char) 0xFEFF;

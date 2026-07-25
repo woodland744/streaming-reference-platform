@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator
 from producer import canonical
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "contracts"
-SCHEMAS = {1: canonical.parse((CONTRACTS / "booking-envelope/v1.schema.json").read_bytes(), max_bytes=1 << 20)}
+SCHEMAS = {1: canonical.parse((CONTRACTS / "booking-envelope/v1.schema.json").read_bytes(), canonical.MAX_FILE_BYTES)}
 VALIDATORS = {version: Draft202012Validator(schema) for version, schema in SCHEMAS.items()}
 TIMESTAMP_FIELDS = ("event_time", "emitted_at", "booked_at")
 TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
