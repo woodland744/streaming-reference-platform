@@ -96,6 +96,16 @@ class ContractVectorsTest {
   }
 
   @Test
+  void unsupportedSchemaKeywordsFailAtLoadEvenWhenNeverReached() {
+    Map<String, Object> nested = new java.util.LinkedHashMap<>(Map.of("type", "string", "minLength", 1L));
+    Map<String, Object> schema = new java.util.LinkedHashMap<>();
+    schema.put("type", "object");
+    schema.put("$defs", Map.of("unused", nested));
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> ContractValidator.checkKeywords(schema));
+    assertEquals("unsupported schema keyword minLength", e.getMessage());
+  }
+
+  @Test
   void rawSizeLimitIsInclusive() throws Exception {
     String body = "x".repeat(SafeJson.MAX_EVENT_BYTES - 8);
     byte[] padded = ("{\"a\":\"" + body + "\"}").getBytes(StandardCharsets.UTF_8);

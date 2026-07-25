@@ -17,7 +17,8 @@ import java.util.regex.Pattern;
  * Booking envelope validation (R2, R42). Same order as producer/contract.py: safe parse,
  * schema_version, the JSON Schema in contracts/booking-envelope/, the calendar check of every
  * timestamp, then status against event type. The schema is evaluated by a small evaluator for
- * the keywords the contract uses; any other keyword fails loudly instead of being ignored.
+ * the keywords the contract uses; a schema with any other keyword fails when it is loaded, so
+ * Java can never silently ignore a rule that Python's jsonschema enforces.
  */
 public final class ContractValidator {
 
@@ -28,16 +29,34 @@ public final class ContractValidator {
     }
   }
 
+  private static final Set<String> KEYWORDS = Set.of(
+      "$ref", "type", "enum", "const", "pattern", "minimum", "maximum", "required", "properties",
+      "additionalProperties");
+  private static final Set<String> ANNOTATIONS = Set.of(
+      "$schema", "$id", "title", "description", "$defs", "x-status-by-event-type");
   private static final Map<Long, Map<String, Object>> SCHEMAS =
-      Map.of(1L, load("/contracts/booking-envelope/v1.schema.json"));
+      Map.of(1L, checkKeywords(load("/contracts/booking-envelope/v1.schema.json")));
   private static final List<String> TIMESTAMP_FIELDS = List.of("event_time", "emitted_at", "booked_at");
   private static final DateTimeFormatter TIMESTAMP =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS'Z'").withResolverStyle(ResolverStyle.STRICT);
   private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
-  private static final Set<String> ANNOTATIONS = Set.of(
-      "$schema", "$id", "title", "description", "$defs", "x-status-by-event-type");
 
   private ContractValidator() {}
+
+  /** Fails on any keyword the evaluator does not implement, anywhere in the schema. */
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> checkKeywords(Map<String, Object> schema) {
+    for (Map.Entry<String, Object> entry : schema.entrySet()) {
+      String keyword = entry.getKey();
+      if (!KEYWORDS.contains(keyword) && !ANNOTATIONS.contains(keyword)) {
+        throw new IllegalStateException("unsupported schema keyword " + keyword);
+      }
+      if (keyword.equals("properties") || keyword.equals("$defs")) {
+        ((Map<String, Object>) entry.getValue()).values().forEach(sub -> checkKeywords((Map<String, Object>) sub));
+      }
+    }
+    return schema;
+  }
 
   @SuppressWarnings("unchecked")
   private static Map<String, Object> load(String resource) {
@@ -123,12 +142,7 @@ public final class ContractValidator {
           yield !(value instanceof Map<?, ?> m)
               || ((Map<String, Object>) schema.get("properties")).keySet().containsAll(m.keySet());
         }
-        default -> {
-          if (!ANNOTATIONS.contains(keyword.getKey())) {
-            throw new IllegalStateException("unsupported schema keyword " + keyword.getKey());
-          }
-          yield true;
-        }
+        default -> true;  // annotations; checkKeywords rejected everything else at load
       };
       if (!ok) {
         return false;

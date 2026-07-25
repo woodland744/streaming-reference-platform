@@ -13,8 +13,8 @@ import pytest
 from producer import canonical, contract
 
 REPO = Path(__file__).resolve().parents[2]
-VECTORS = json.loads((REPO / "contracts/vectors/canonical-hash.json").read_bytes())
-CASES = json.loads((REPO / "contracts/vectors/schema-cases.json").read_bytes())["cases"]
+VECTORS = canonical.parse((REPO / "contracts/vectors/canonical-hash.json").read_bytes(), canonical.MAX_FILE_BYTES)
+CASES = canonical.parse((REPO / "contracts/vectors/schema-cases.json").read_bytes(), canonical.MAX_FILE_BYTES)["cases"]
 
 
 def raw_input(case):
@@ -65,14 +65,14 @@ def test_raw_size_limit_is_inclusive():
 
 
 def test_reasons_are_the_published_contract_codes():
-    codes = json.loads((REPO / "contracts/reason-codes.json").read_bytes())
+    codes = canonical.parse((REPO / "contracts/reason-codes.json").read_bytes(), canonical.MAX_FILE_BYTES)
     assert {c["outcome"] for c in CASES} - {"accepted"} <= set(codes["contract"])
     assert set(codes["contract"]) <= set(codes["ingestion"])
 
 
 def test_schema_currencies_match_the_currency_table():
-    schema = json.loads((REPO / "contracts/booking-envelope/v1.schema.json").read_bytes())
-    currencies = json.loads((REPO / "contracts/currencies.json").read_bytes())["currencies"]
+    schema = canonical.parse((REPO / "contracts/booking-envelope/v1.schema.json").read_bytes(), canonical.MAX_FILE_BYTES)
+    currencies = canonical.parse((REPO / "contracts/currencies.json").read_bytes(), canonical.MAX_FILE_BYTES)["currencies"]
     assert sorted(schema["properties"]["currency"]["enum"]) == sorted(currencies)
 
 

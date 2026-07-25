@@ -322,6 +322,161 @@
       "outcome": "invalid_contract"
     },
     {
+      "name": "event_id ending in U+000D",
+      "input": "{\"event_id\":\"e1\\r\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_id ending in U+0085",
+      "input": "{\"event_id\":\"e1\\u0085\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_id ending in U+2028",
+      "input": "{\"event_id\":\"e1\\u2028\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_id ending in U+2029",
+      "input": "{\"event_id\":\"e1\\u2029\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booking_id ending in U+000D",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\\r\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booking_id ending in U+0085",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\\u0085\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booking_id ending in U+2028",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\\u2028\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booking_id ending in U+2029",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\\u2029\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "customer_id ending in U+000D",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\\r\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "customer_id ending in U+0085",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\\u0085\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "customer_id ending in U+2028",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\\u2028\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "customer_id ending in U+2029",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\\u2029\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "property_id ending in U+000D",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\\r\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "property_id ending in U+0085",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\\u0085\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "property_id ending in U+2028",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\\u2028\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "property_id ending in U+2029",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\\u2029\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_time ending in U+000D",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\\r\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_time ending in U+0085",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\\u0085\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_time ending in U+2028",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\\u2028\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_time ending in U+2029",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\\u2029\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "emitted_at ending in U+000D",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\\r\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "emitted_at ending in U+0085",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\\u0085\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "emitted_at ending in U+2028",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\\u2028\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "emitted_at ending in U+2029",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\\u2029\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booked_at ending in U+000D",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\\r\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booked_at ending in U+0085",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\\u0085\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booked_at ending in U+2028",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\\u2028\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "booked_at ending in U+2029",
+      "input": "{\"event_id\":\"e1\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\\u2029\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_id ending in a raw U+0085",
+      "input": "{\"event_id\":\"e1\u0085\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_id ending in a raw U+2028",
+      "input": "{\"event_id\":\"e1\u2028\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
+      "name": "event_id ending in a raw U+2029",
+      "input": "{\"event_id\":\"e1\u2029\",\"event_type\":\"booking_created\",\"booking_id\":\"B1\",\"booking_version\":1,\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"schema_version\":1,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"customer_id\":\"C1\",\"property_id\":\"P1\",\"status\":\"confirmed\",\"amount_minor\":120000,\"currency\":\"EUR\"}",
+      "outcome": "invalid_contract"
+    },
+    {
       "name": "byte order mark before a valid envelope",
       "input_base64": "77u/eyJldmVudF9pZCI6ImUxIiwiZXZlbnRfdHlwZSI6ImJvb2tpbmdfY3JlYXRlZCIsImJvb2tpbmdfaWQiOiJCMSIsImJvb2tpbmdfdmVyc2lvbiI6MSwiZXZlbnRfdGltZSI6IjIwMjYtMDEtMTBUMDk6MDA6MDAuMDAwMDAwWiIsImVtaXR0ZWRfYXQiOiIyMDI2LTAxLTEwVDA5OjAwOjAxLjAwMDAwMFoiLCJzY2hlbWFfdmVyc2lvbiI6MSwiYm9va2VkX2F0IjoiMjAyNi0wMS0xMFQwOTowMDowMC4wMDAwMDBaIiwiY3VzdG9tZXJfaWQiOiJDMSIsInByb3BlcnR5X2lkIjoiUDEiLCJzdGF0dXMiOiJjb25maXJtZWQiLCJhbW91bnRfbWlub3IiOjEyMDAwMCwiY3VycmVuY3kiOiJFVVIifQ==",
       "outcome": "invalid_contract"

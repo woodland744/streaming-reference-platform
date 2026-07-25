@@ -71,7 +71,22 @@ msg=$(RUN_EXCLUSIVE_HOLDER=forged RUN_EXCLUSIVE_LOCK="$lock" \
 status=$?
 set -e
 [ "$status" -eq 3 ] || fail "a forged RUN_EXCLUSIVE_HOLDER skipped the lock: exit $status: $msg"
+# Even with fd 9 open on the lock file, a description that does not hold the lock cannot skip it.
+set +e
+msg=$(RUN_EXCLUSIVE_HOLDER=forged RUN_EXCLUSIVE_LOCK="$lock" \
+  bash scripts/run_exclusive.sh exclusive-selftest -- echo should-not-run 2>&1 9>"$lock")
+status=$?
+set -e
+[ "$status" -eq 3 ] || fail "fd 9 on the lock file without holding it skipped the lock: exit $status: $msg"
 release_lock
+
+# 3b. A genuine nested call runs under the outer lock instead of refusing.
+out=$(wrapper exclusive-selftest -- env RUN_EXCLUSIVE_LOCK="$lock" \
+  bash scripts/run_exclusive.sh exclusive-selftest-inner -- echo nested-ran) || fail "nested run exited $?: $out"
+outer_log=$(printf '%s\n' "$out" | sed -n 's/^log: //p' | tail -n 1)
+inner_log=$(sed -n 's/^log: //p' "$outer_log")
+[ -f "$inner_log" ] || fail "no inner log in $outer_log: $out"
+grep -qx nested-ran "$inner_log" || fail "the inner command did not run under the outer lock: $out"
 
 # 4. While another labelled dev container runs, the wrapper refuses to start.
 holders+=("$(docker compose run -d --rm --no-deps dev sleep 120)")
@@ -86,12 +101,15 @@ out=$(wrapper --starts "kafka postgres flink-jobmanager flink-taskmanager" exclu
   || fail "starting the running core was refused: $out"
 case "$out" in *"budget: 1.80 CPUs and 3264 MiB"*) ;; *) fail "unexpected budget line: $out" ;; esac
 
-# 5b. A running dc container without limits makes every start refuse.
-holders+=("$(docker run -d --rm --label jobs.team=dc --label jobs.repo=exclusive-selftest \
-  dc-streaming-reference-platform-python-runtime:local sleep 120)")
-expect_refusal 4 "has no CPU or memory limit"
-docker rm -f "${holders[@]}" > /dev/null
-holders=()
+# 5b. A running dc container missing either limit makes every start refuse.
+for limits in "" "--cpus 0.1" "--memory 64m --memory-swap 64m"; do
+  # shellcheck disable=SC2086
+  holders+=("$(docker run -d --rm $limits --label jobs.team=dc --label jobs.repo=exclusive-selftest \
+    dc-streaming-reference-platform-python-runtime:local sleep 120)")
+  expect_refusal 4 "has no CPU or memory limit"
+  docker rm -f "${holders[@]}" > /dev/null
+  holders=()
+done
 
 # 5. Core (1.80 CPUs) plus producer and probe (0.40) plus dev (1.00) is 3.20 CPUs: refused.
 holders+=("$(docker compose run -d --rm --no-deps producer sleep 120)")

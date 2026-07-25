@@ -5,11 +5,15 @@ oracle stays independent of the code under test. The contract outcome check also
 Java (flink/src/test/java/dc/srp/contract/FixtureContractTest.java).
 """
 
+import importlib.util
 import json
 import os
+import re
 import subprocess
+import unicodedata
 import sys
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,8 +21,9 @@ import pytest
 from producer import canonical, contract, scenarios
 
 REPO = Path(__file__).resolve().parents[2]
-REASONS = json.loads((REPO / "contracts/reason-codes.json").read_bytes())
-CURRENCIES = json.loads((REPO / "contracts/currencies.json").read_bytes())["currencies"]
+REASONS = canonical.parse((REPO / "contracts/reason-codes.json").read_bytes(), canonical.MAX_FILE_BYTES)
+CURRENCIES = canonical.parse((REPO / "contracts/currencies.json").read_bytes(), canonical.MAX_FILE_BYTES)["currencies"]
+EPOCH = datetime(1970, 1, 1)
 NAMES = scenarios.names()
 ANALYTICS = [n for n in NAMES if scenarios.load(n)["analytics"]]
 
@@ -201,3 +206,114 @@ def test_fixtures_doc_is_current():
     rendered = subprocess.run([sys.executable, str(REPO / "scripts/render_fixtures.py")], capture_output=True,
                               check=True).stdout
     assert rendered == (REPO / "docs/fixtures.md").read_bytes(), "run: python scripts/render_fixtures.py > docs/fixtures.md"
+
+
+# --------------------------------------------------------------------------- window math
+def micros(timestamp):
+    return (datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S.%fZ") - EPOCH) // timedelta(microseconds=1)
+
+
+def window_max(t, size):
+    """Last timestamp (us) of the event-time window holding t; Flink's window.maxTimestamp()."""
+    return t - t % size + size - 1000
+
+
+def lateness_class(s, cfg):
+    """For each contract-valid emission: 'late' when it is late under every read order,
+    'on_time' when it cannot be late, 'possible' otherwise.
+
+    Flink drops an element to the late route when window.maxTimestamp() + allowed lateness <=
+    watermark. The watermark never exceeds (latest event time read anywhere) - delay - 1 ms,
+    which bounds it from above. A barrier waits until window W's row exists, which needs the
+    watermark at or past W.maxTimestamp(), which bounds it from below after the barrier.
+    """
+    size, delay, lateness = (cfg[k] * 1000 for k in ("window_size_ms", "watermark_delay_ms", "allowed_lateness_ms"))
+    barriers = {b["before"]: micros(b["wait_for_window_start"]) for b in s["barriers"]}
+    floor, latest, out = None, None, {}
+    for e in s["emissions"]:
+        if e["ref"] in barriers:
+            floor = max(floor or 0, barriers[e["ref"]] + size - 1000)
+        if scenarios.declared_contract_outcome(s, e["ref"]) != "accepted":
+            continue
+        t = micros(e["event"]["event_time"])
+        limit = window_max(t, size) + lateness
+        if floor is not None and limit <= floor:
+            out[e["ref"]] = "late"
+        elif latest is None or limit > latest - delay - 1000:
+            out[e["ref"]] = "on_time"
+        else:
+            out[e["ref"]] = "possible"
+        latest = t if latest is None else max(latest, t)
+    return out
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_late_declarations_follow_the_window_math(name):
+    s = scenarios.load(name)
+    classes = lateness_class(s, scenarios.config(s))
+    exp = s["expected"]
+    assert sorted(exp["late"]) == sorted(r for r, c in classes.items() if c == "late")
+    assert sorted(exp["late_possible"]) == sorted(r for r, c in classes.items() if c == "possible")
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_barriers_are_sufficient(name):
+    """A barrier on window W can only complete if W gets a row and the watermark can pass
+    W.maxTimestamp(): an event in W before the barrier, and every partition advanced to at
+    least W's end plus the watermark delay before it."""
+    s = scenarios.load(name)
+    cfg = scenarios.config(s)
+    size, delay = cfg["window_size_ms"] * 1000, cfg["watermark_delay_ms"] * 1000
+    order = [e["ref"] for e in s["emissions"]]
+    for b in s["barriers"]:
+        start = micros(b["wait_for_window_start"])
+        assert start % size == 0
+        before = [e for e in s["emissions"][:order.index(b["before"])]
+                  if scenarios.declared_contract_outcome(s, e["ref"]) == "accepted"]
+        assert any(start <= micros(e["event"]["event_time"]) < start + size for e in before)
+        for p in range(cfg["partitions"]):
+            times = [micros(e["event"]["event_time"]) for e in before if e["partition"] == p]
+            assert times and max(times) >= start + size + delay, f"partition {p} has not advanced far enough"
+
+
+# --------------------------------------------------------------------------- rendering
+def render_module():
+    spec = importlib.util.spec_from_file_location("render_fixtures", REPO / "scripts/render_fixtures.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Built with chr() so this file stays free of the characters it tests.
+HOSTILE = ("x`y|z" + chr(0x0D) + chr(0x0A) + "[a](b) <img src=x> **b** _i_ #h ~s~ &amp; \\ "
+           + chr(0x85) + chr(0x2028) + chr(0x2029) + chr(0xFEFF) + chr(0x200B) + chr(0x00A0) + chr(0x1F600)
+           + chr(0x0000) + chr(0x007F) + chr(0x202E) + "end")
+
+
+def unescaped_pipes(line):
+    return len(re.findall(r"(?<!\\)\|", line.replace("\\\\", "")))
+
+
+def test_escape_leaves_no_control_separator_or_markdown_syntax():
+    out = render_module().escape(HOSTILE)
+    assert all(ch == " " or unicodedata.category(ch)[0] not in "CZ" for ch in out)
+    for meta in "`*_[]<>|#~&\\":
+        assert re.search(r"(?<!\\)" + re.escape(meta), out.replace("\\\\", "")) is None or meta == "\\"
+    assert "\\u000d\\u000a" in out and "\\u2028\\u2029" in out and "\\ufeff" in out
+    assert out.endswith("end")
+
+
+def test_malformed_raw_emissions_stay_inside_their_table_row():
+    module = render_module()
+    s = {"emissions": [{"ref": "r" + HOSTILE, "partition": 0, "raw": HOSTILE},
+                       {"ref": "r2", "partition": 1, "raw": "{" + chr(0x0A) + "| x | y |" + chr(0x2028) + "`"}],
+         "expected": {"accepted": [], "retries": [], "late": [], "late_possible": [],
+                      "rejected": [{"ref": "r" + HOSTILE, "reason": "invalid_contract"},
+                                   {"ref": "r2", "reason": "invalid_contract"}]}}
+    lines = [line for line in module.emissions(s) if line]
+    header_pipes = unescaped_pipes(lines[0])
+    assert len(lines) == 4  # header, separator, two rows: nothing spilled onto a new line
+    for line in lines[2:]:
+        assert unescaped_pipes(line) == header_pipes
+        assert "`" not in line.replace("\\`", "")
+        assert all(ch == " " or unicodedata.category(ch)[0] not in "CZ" for ch in line)

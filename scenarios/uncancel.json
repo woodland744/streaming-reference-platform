@@ -68,6 +68,7 @@
       }
     }
   ],
+  "barriers": [],
   "expected": {
     "accepted": [
       "e2",
@@ -77,6 +78,9 @@
     "retries": [],
     "rejected": [],
     "late": [],
+    "late_possible": [
+      "e1"
+    ],
     "bookings": [
       {
         "booking_id": "U1",

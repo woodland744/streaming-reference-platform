@@ -10,8 +10,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 
 /**
@@ -20,7 +24,9 @@ import org.junit.jupiter.api.TestFactory;
  */
 class FixtureContractTest {
 
-  private static final Path SCENARIOS = Path.of(System.getProperty("user.dir"), "..", "scenarios");
+  private static final Path REPO = Path.of(System.getProperty("user.dir")).resolve("..").normalize();
+  private static final Path SCENARIOS = REPO.resolve("scenarios");
+  private static final List<String> HASHED_ROOTS = List.of("contracts", "scenarios", "booking-analytics/fixtures");
 
   @SuppressWarnings("unchecked")
   private static Map<String, Object> read(Path path) throws IOException, SafeJson.InvalidJsonException {
@@ -79,5 +85,29 @@ class FixtureContractTest {
     }
     assertTrue(tests.size() > 100);
     return tests.stream();
+  }
+
+  /**
+   * The same manifest as scripts/fixture_hash.py, computed in Java: the canonical SHA-256 of every
+   * JSON file under the hashed roots, keyed by repo-relative path in code-unit order, hashed
+   * again in canonical form. It must equal the hash Python wrote into docs/fixtures.md.
+   */
+  @Test
+  void fixtureManifestHashMatchesPython() throws Exception {
+    Map<String, Object> files = new TreeMap<>();
+    for (String root : HASHED_ROOTS) {
+      try (Stream<Path> paths = Files.walk(REPO.resolve(root))) {
+        for (Path path : paths.filter(p -> p.toString().endsWith(".json")).toList()) {
+          String relative = REPO.relativize(path).toString().replace('\\', '/');
+          files.put(relative, Canonical.sha256Hex(Canonical.bytes(SafeJson.parse(Files.readAllBytes(path),
+              SafeJson.MAX_FILE_BYTES))));
+        }
+      }
+    }
+    String doc = Files.readString(REPO.resolve("docs/fixtures.md"), StandardCharsets.UTF_8);
+    Matcher m = Pattern.compile("Fixture manifest hash \\(`scripts/fixture_hash.py`\\): `([0-9a-f]{64})`").matcher(doc);
+    assertTrue(m.find(), "docs/fixtures.md names the manifest hash");
+    assertTrue(files.size() >= 38, "hashed " + files.size() + " files");
+    assertEquals(m.group(1), Canonical.sha256Hex(Canonical.bytes(files)));
   }
 }

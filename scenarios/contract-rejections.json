@@ -122,6 +122,7 @@
       "raw": "{\"event_id\":\"cr-x1\",\"event_type\":\"booking_created\","
     }
   ],
+  "barriers": [],
   "expected": {
     "accepted": [
       "ok"
@@ -159,6 +160,7 @@
       }
     ],
     "late": [],
+    "late_possible": [],
     "bookings": [
       {
         "booking_id": "V1",

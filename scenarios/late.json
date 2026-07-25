@@ -1,6 +1,6 @@
 {
   "scenario": "late",
-  "description": "Event time advances to 00:02:00 on all three partitions, so the watermark (minimum over partitions of max event time minus 10 s) reaches 00:01:50, past the end of window [00:00, 00:01) plus 30 s of allowed lateness. Two events for that window then arrive: both go to the late route, one is accepted to the ledger and current state, the other is also a restore after delete.",
+  "description": "Event time advances to 00:02:10 on all three partitions, so the watermark (minimum over partitions of max event time, minus 10 s and 1 ms) can reach 00:01:59.999 and fire window [00:01, 00:02). The producer waits at a barrier until that window's row is in PostgreSQL, which proves the watermark passed 00:01:59.999, beyond window [00:00, 00:01)'s last timestamp plus 30 s of allowed lateness (00:01:29.999). Two events for that window then arrive: both go to the late route, one is accepted to the ledger and current state, the other is also a restore after delete.",
   "covers": [
     "AE4",
     "R9",
@@ -115,10 +115,10 @@
         "event_type": "booking_created",
         "booking_id": "LB4",
         "booking_version": 1,
-        "event_time": "2026-06-01T00:02:00.000000Z",
-        "emitted_at": "2026-06-01T00:02:01.000000Z",
+        "event_time": "2026-06-01T00:02:10.000000Z",
+        "emitted_at": "2026-06-01T00:02:11.000000Z",
         "schema_version": 1,
-        "booked_at": "2026-06-01T00:02:00.000000Z",
+        "booked_at": "2026-06-01T00:02:10.000000Z",
         "customer_id": "C1",
         "property_id": "P1",
         "status": "confirmed",
@@ -134,10 +134,10 @@
         "event_type": "booking_created",
         "booking_id": "LB5",
         "booking_version": 1,
-        "event_time": "2026-06-01T00:02:00.000000Z",
-        "emitted_at": "2026-06-01T00:02:01.000000Z",
+        "event_time": "2026-06-01T00:02:10.000000Z",
+        "emitted_at": "2026-06-01T00:02:11.000000Z",
         "schema_version": 1,
-        "booked_at": "2026-06-01T00:02:00.000000Z",
+        "booked_at": "2026-06-01T00:02:10.000000Z",
         "customer_id": "C1",
         "property_id": "P1",
         "status": "confirmed",
@@ -153,10 +153,10 @@
         "event_type": "booking_created",
         "booking_id": "LB6",
         "booking_version": 1,
-        "event_time": "2026-06-01T00:02:00.000000Z",
-        "emitted_at": "2026-06-01T00:02:01.000000Z",
+        "event_time": "2026-06-01T00:02:10.000000Z",
+        "emitted_at": "2026-06-01T00:02:11.000000Z",
         "schema_version": 1,
-        "booked_at": "2026-06-01T00:02:00.000000Z",
+        "booked_at": "2026-06-01T00:02:10.000000Z",
         "customer_id": "C1",
         "property_id": "P1",
         "status": "confirmed",
@@ -173,7 +173,7 @@
         "booking_id": "LB1",
         "booking_version": 2,
         "event_time": "2026-06-01T00:00:20.000000Z",
-        "emitted_at": "2026-06-01T00:02:10.000000Z",
+        "emitted_at": "2026-06-01T00:02:20.000000Z",
         "schema_version": 1,
         "booked_at": "2026-06-01T00:00:05.000000Z",
         "customer_id": "C1",
@@ -192,7 +192,7 @@
         "booking_id": "LB7",
         "booking_version": 3,
         "event_time": "2026-06-01T00:00:30.000000Z",
-        "emitted_at": "2026-06-01T00:02:11.000000Z",
+        "emitted_at": "2026-06-01T00:02:21.000000Z",
         "schema_version": 1,
         "booked_at": "2026-06-01T00:01:05.000000Z",
         "customer_id": "C1",
@@ -201,6 +201,13 @@
         "amount_minor": 17500,
         "currency": "EUR"
       }
+    }
+  ],
+  "barriers": [
+    {
+      "before": "late1",
+      "wait_for_window_start": "2026-06-01T00:01:00.000000Z",
+      "why": "the row for window [00:01, 00:02) exists only after the watermark passed 00:01:59.999"
     }
   ],
   "expected": {
@@ -227,6 +234,7 @@
       "late1",
       "late2"
     ],
+    "late_possible": [],
     "bookings": [
       {
         "booking_id": "LB1",
@@ -267,7 +275,7 @@
         "status": "confirmed",
         "amount_minor": 14000,
         "currency": "EUR",
-        "booked_at": "2026-06-01T00:02:00.000000Z",
+        "booked_at": "2026-06-01T00:02:10.000000Z",
         "customer_id": "C1",
         "property_id": "P1",
         "event_ref": "adv0"
@@ -278,7 +286,7 @@
         "status": "confirmed",
         "amount_minor": 15000,
         "currency": "EUR",
-        "booked_at": "2026-06-01T00:02:00.000000Z",
+        "booked_at": "2026-06-01T00:02:10.000000Z",
         "customer_id": "C1",
         "property_id": "P1",
         "event_ref": "adv1"
@@ -289,7 +297,7 @@
         "status": "confirmed",
         "amount_minor": 16000,
         "currency": "EUR",
-        "booked_at": "2026-06-01T00:02:00.000000Z",
+        "booked_at": "2026-06-01T00:02:10.000000Z",
         "customer_id": "C1",
         "property_id": "P1",
         "event_ref": "adv2"

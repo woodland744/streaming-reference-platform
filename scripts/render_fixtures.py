@@ -6,13 +6,34 @@ Usage: python scripts/render_fixtures.py > docs/fixtures.md
 """
 
 import sys
+import unicodedata
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from producer import scenarios  # noqa: E402
 from fixture_hash import compute  # noqa: E402
+
+
+# Characters that start Markdown or HTML syntax in a table cell or paragraph.
+MARKDOWN_META = set("\\`*_{}[]<>|#~&!")
+
+
+def escape(text):
+    """Fixture text as inert Markdown: every C*/Z* character except space as \\uXXXX (or
+    \\UXXXXXXXX), and Markdown metacharacters behind a backslash, so a fixture string cannot
+    break a table row, open a code span or link, or hide text (CLAUDE.md, untrusted text)."""
+    out = []
+    for ch in text:
+        if ch != " " and unicodedata.category(ch)[0] in "CZ":
+            out.append("\\u%04x" % ord(ch) if ord(ch) <= 0xFFFF else "\\U%08x" % ord(ch))
+        elif ch in MARKDOWN_META:
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def cell(value):
@@ -22,7 +43,7 @@ def cell(value):
         return "yes" if value else "no"
     if isinstance(value, list):
         return ", ".join(cell(v) for v in value)
-    return str(value).replace("|", "\\|").replace("\n", "\\n")
+    return escape(str(value))
 
 
 def table(headers, rows):
@@ -33,10 +54,10 @@ def table(headers, rows):
 
 def outcome(s, ref):
     exp = s["expected"]
-    late = " + late" if ref in exp["late"] else ""
+    late = " + late" if ref in exp["late"] else " + possibly late" if ref in exp["late_possible"] else ""
     for r in exp["retries"]:
         if r["ref"] == ref:
-            return f"retry of {r['of']} (no-op)"
+            return f"retry of {r['of']} (no-op){late}"
     for r in exp["rejected"]:
         if r["ref"] == ref:
             collides = f" (collides with {r['collides_with']})" if "collides_with" in r else ""
@@ -48,7 +69,7 @@ def emissions(s):
     rows = []
     for i, e in enumerate(s["emissions"], 1):
         if "raw" in e:
-            rows.append([i, e["ref"], e["partition"], e.get("phase", 1), "raw: `" + e["raw"] + "`",
+            rows.append([i, e["ref"], e["partition"], e.get("phase", 1), "raw: " + e["raw"],
                          "", "", "", "", "", "", "", "", outcome(s, e["ref"])])
             continue
         ev = e["event"]
@@ -75,7 +96,7 @@ def analytics(name):
     for p in scenarios.load_analytics(name, "expected")["phases"]:
         published = "" if p["published_phase"] == p["phase"] else \
             f" (published generation stays phase {p['published_phase']})"
-        out += [f"### Phase {p['phase']} expected: {p['publication']}{published}", ""]
+        out += [f"### Phase {p['phase']} expected: {cell(p['publication'])}{published}", ""]
         out += [f"fct_booking_event: {cell(p['fct_booking_event'])}", ""]
         out += ["fct_booking:", ""] + table(
             ["booking", "ver.", "status", "amount_minor", "cur.", "booked_at", "customer", "segment", "property", "region"],
@@ -133,16 +154,21 @@ def render():
     for name in scenarios.names():
         s = scenarios.load(name)
         exp = s["expected"]
-        out += [f"## {name}", "", s["description"], "", f"Covers: {cell(s['covers'])}."]
+        out += [f"## {cell(name)}", "", cell(s["description"]), "", f"Covers: {cell(s['covers'])}."]
         overrides = s["config"].get("overrides")
         if overrides:
-            out += ["", "Config overrides: " + ", ".join(f"`{k}` = {v}" for k, v in overrides.items()) + "."]
+            out += ["", "Config overrides: " + ", ".join(f"{cell(k)} = {cell(v)}" for k, v in overrides.items()) + "."]
         out += ["", "### Emissions", ""] + emissions(s)
         out += [f"Accepted: {cell(exp['accepted'])}.", "",
-                f"Late (beyond allowed lateness): {cell(exp['late']) or 'none'}.", ""]
+                f"Late under every read order: {cell(exp['late']) or 'none'}.", "",
+                f"Possibly late, depending on cross-partition read order or idleness: "
+                f"{cell(exp['late_possible']) or 'none'}.", ""]
+        for b in s["barriers"]:
+            out += [f"Barrier before {cell(b['before'])}: wait until the window starting "
+                    f"{cell(b['wait_for_window_start'])} has a row ({cell(b['why'])}).", ""]
         for key in ("recovery", "replay"):
             if key in exp:
-                out += [f"{key.capitalize()}: " + ", ".join(f"{k} = {v}" for k, v in exp[key].items()) + ".", ""]
+                out += [f"{key.capitalize()}: " + ", ".join(f"{cell(k)} = {cell(v)}" for k, v in exp[key].items()) + ".", ""]
         out += ["### Expected final booking state", ""] + table(
             ["booking", "ver.", "status", "amount_minor", "cur.", "booked_at", "customer", "property", "from"],
             [[b["booking_id"], b["booking_version"], b["status"], b["amount_minor"], b["currency"], b["booked_at"],

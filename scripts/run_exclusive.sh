@@ -11,8 +11,10 @@
 #
 # The lock (flock on RUN_EXCLUSIVE_LOCK, default docs/evidence/raw/.run_exclusive.lock) is
 # held for the whole command. A command that itself calls run_exclusive.sh runs under the
-# outer lock: the inner call skips the lock only when RUN_EXCLUSIVE_HOLDER is set and its
-# inherited fd 9 really is that lock file.
+# outer lock: when RUN_EXCLUSIVE_HOLDER is set and the inherited fd 9 is that lock file, the
+# inner call runs `flock -n 9` on it, which succeeds only because this open file description
+# already holds the lock (flock locks belong to the description, which fd 9 shares with the
+# outer call). Anything else takes the lock normally.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,12 +36,12 @@ mkdir -p "$repo/docs/evidence/raw"
 touch "$lockfile"
 if [ -z "${RUN_EXCLUSIVE_HOLDER:-}" ] || ! [ /proc/$$/fd/9 -ef "$lockfile" ]; then
   exec 9> "$lockfile"
-  if ! flock -n 9; then
-    echo "run_exclusive: another runner holds the lock; not starting $name" >&2
-    exit 3
-  fi
-  export RUN_EXCLUSIVE_HOLDER="$name"
 fi
+if ! flock -n 9; then
+  echo "run_exclusive: another runner holds the lock; not starting $name" >&2
+  exit 3
+fi
+export RUN_EXCLUSIVE_HOLDER="$name"
 
 active=$(docker ps -q --filter label=jobs.repo=streaming-reference-platform \
   --filter label=com.docker.compose.service=dev)
