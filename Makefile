@@ -14,7 +14,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
-	evidence-header ci lock scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
+	evidence-header ci lock fixtures-doc scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -71,6 +71,9 @@ ci: stop-extras up-core
 	$(MAKE) test-host
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
 		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed"
+
+fixtures-doc: stop-extras
+	$(EXCLUSIVE) fixtures-doc -- $(DEV) sh -c 'python scripts/render_fixtures.py > docs/fixtures.md'
 
 lock: stop-extras
 	$(EXCLUSIVE) lock -- $(COMPOSE) run --rm --no-deps -e HOME=/tmp dev sh -c 'pip install -q --user uv==0.13.0 && \

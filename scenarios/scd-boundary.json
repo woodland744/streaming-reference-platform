@@ -1,0 +1,118 @@
+{
+  "scenario": "scd-boundary",
+  "description": "Half-open intervals: a booking exactly at valid_from takes the new version, one a microsecond earlier the old one; a same-valid_from correction with a higher revision replaces the earlier one; a booking before the first version gets unknown members and blocks the completed fixture.",
+  "covers": [
+    "R16",
+    "R17",
+    "R18",
+    "test matrix: SCD boundary, missing dimension"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "sb-e1",
+        "event_type": "booking_created",
+        "booking_id": "SB1",
+        "booking_version": 1,
+        "event_time": "2026-03-10T00:00:00.000000Z",
+        "emitted_at": "2026-03-10T00:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-03-10T00:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 50000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 1,
+      "event": {
+        "event_id": "sb-e2",
+        "event_type": "booking_created",
+        "booking_id": "SB2",
+        "booking_version": 1,
+        "event_time": "2026-03-09T23:59:59.999999Z",
+        "emitted_at": "2026-03-10T00:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-03-09T23:59:59.999999Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 60000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e3",
+      "partition": 2,
+      "event": {
+        "event_id": "sb-e3",
+        "event_type": "booking_created",
+        "booking_id": "SB3",
+        "booking_version": 1,
+        "event_time": "2026-02-28T12:00:00.000000Z",
+        "emitted_at": "2026-02-28T12:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-02-28T12:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 70000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e2",
+      "e3"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "bookings": [
+      {
+        "booking_id": "SB1",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 50000,
+        "currency": "EUR",
+        "booked_at": "2026-03-10T00:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e1"
+      },
+      {
+        "booking_id": "SB2",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 60000,
+        "currency": "EUR",
+        "booked_at": "2026-03-09T23:59:59.999999Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e2"
+      },
+      {
+        "booking_id": "SB3",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 70000,
+        "currency": "EUR",
+        "booked_at": "2026-02-28T12:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e3"
+      }
+    ]
+  }
+}

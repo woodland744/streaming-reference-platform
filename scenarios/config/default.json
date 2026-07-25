@@ -1,0 +1,11 @@
+{
+  "description": "Default scenario configuration (KTD6, KTD7). Durations in milliseconds.",
+  "window_size_ms": 60000,
+  "watermark_delay_ms": 10000,
+  "allowed_lateness_ms": 30000,
+  "idle_timeout_ms": 30000,
+  "partitions": 3,
+  "source_parallelism": 1,
+  "checkpoint_interval_ms": 10000,
+  "kafka_retention_ms": 604800000
+}

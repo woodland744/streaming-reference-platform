@@ -19,11 +19,15 @@ import org.junit.jupiter.api.TestFactory;
 /** The shared vectors in contracts/vectors/, also run by tests/python/test_contract.py. */
 class ContractVectorsTest {
 
-  @SuppressWarnings("unchecked")
   static Map<String, Object> resource(String name) throws Exception {
-    try (InputStream in = ContractVectorsTest.class.getResourceAsStream("/contracts/vectors/" + name)) {
+    return resourceFile("/contracts/vectors/" + name);
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> resourceFile(String path) throws Exception {
+    try (InputStream in = ContractVectorsTest.class.getResourceAsStream(path)) {
       if (in == null) {
-        throw new IOException("missing resource " + name);
+        throw new IOException("missing resource " + path);
       }
       return (Map<String, Object>) SafeJson.parse(in.readAllBytes(), 1 << 20);
     }

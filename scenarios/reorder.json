@@ -1,0 +1,146 @@
+{
+  "scenario": "reorder",
+  "description": "Revisions arrive out of order; the greatest revision is current and older ones stay in the ledger.",
+  "covers": [
+    "AE1",
+    "R5 rule 4",
+    "test matrix: reordered revisions"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": false,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "ro-e1",
+        "event_type": "booking_created",
+        "booking_id": "R1",
+        "booking_version": 1,
+        "event_time": "2026-01-06T11:00:00.000000Z",
+        "emitted_at": "2026-01-06T11:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-06T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 60000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e3",
+      "partition": 0,
+      "event": {
+        "event_id": "ro-e3",
+        "event_type": "booking_updated",
+        "booking_id": "R1",
+        "booking_version": 3,
+        "event_time": "2026-01-06T11:20:00.000000Z",
+        "emitted_at": "2026-01-06T11:20:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-06T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 70000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 0,
+      "event": {
+        "event_id": "ro-e2",
+        "event_type": "booking_updated",
+        "booking_id": "R1",
+        "booking_version": 2,
+        "event_time": "2026-01-06T11:10:00.000000Z",
+        "emitted_at": "2026-01-06T11:10:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-06T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 65000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e5",
+      "partition": 2,
+      "event": {
+        "event_id": "ro-e5",
+        "event_type": "booking_updated",
+        "booking_id": "R2",
+        "booking_version": 2,
+        "event_time": "2026-01-06T12:10:00.000000Z",
+        "emitted_at": "2026-01-06T12:10:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-06T12:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 21000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e4",
+      "partition": 2,
+      "event": {
+        "event_id": "ro-e4",
+        "event_type": "booking_created",
+        "booking_id": "R2",
+        "booking_version": 1,
+        "event_time": "2026-01-06T12:00:00.000000Z",
+        "emitted_at": "2026-01-06T12:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-06T12:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e3",
+      "e2",
+      "e5",
+      "e4"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "bookings": [
+      {
+        "booking_id": "R1",
+        "booking_version": 3,
+        "status": "confirmed",
+        "amount_minor": 70000,
+        "currency": "EUR",
+        "booked_at": "2026-01-06T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e3"
+      },
+      {
+        "booking_id": "R2",
+        "booking_version": 2,
+        "status": "confirmed",
+        "amount_minor": 21000,
+        "currency": "EUR",
+        "booked_at": "2026-01-06T12:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e5"
+      }
+    ]
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "scenario": "mixed-currency",
+  "description": "EUR and JPY bookings and fees on one day, two fees on one booking and a cancelled booking. Metrics are per currency, multiple fees do not multiply booking counts, and an empty cohort has no cancellation rate.",
+  "covers": [
+    "AE9",
+    "AE10",
+    "R21-R25",
+    "test matrix: multiple fees/mixed currencies, dashboard empty denominator"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "mc-e1",
+        "event_type": "booking_created",
+        "booking_id": "MB1",
+        "booking_version": 1,
+        "event_time": "2026-01-10T09:00:00.000000Z",
+        "emitted_at": "2026-01-10T09:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-10T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 120000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 1,
+      "event": {
+        "event_id": "mc-e2",
+        "event_type": "booking_created",
+        "booking_id": "MB2",
+        "booking_version": 1,
+        "event_time": "2026-01-10T15:30:00.000000Z",
+        "emitted_at": "2026-01-10T15:30:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-10T15:30:00.000000Z",
+        "customer_id": "C2",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 25000,
+        "currency": "JPY"
+      }
+    },
+    {
+      "ref": "e3",
+      "partition": 2,
+      "event": {
+        "event_id": "mc-e3",
+        "event_type": "booking_created",
+        "booking_id": "MB3",
+        "booking_version": 1,
+        "event_time": "2026-01-10T20:00:00.000000Z",
+        "emitted_at": "2026-01-10T20:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-10T20:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "status": "confirmed",
+        "amount_minor": 80000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e4",
+      "partition": 2,
+      "event": {
+        "event_id": "mc-e4",
+        "event_type": "booking_cancelled",
+        "booking_id": "MB3",
+        "booking_version": 2,
+        "event_time": "2026-01-11T08:00:00.000000Z",
+        "emitted_at": "2026-01-11T08:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-10T20:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "status": "cancelled",
+        "amount_minor": 80000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e2",
+      "e3",
+      "e4"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "bookings": [
+      {
+        "booking_id": "MB1",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 120000,
+        "currency": "EUR",
+        "booked_at": "2026-01-10T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e1"
+      },
+      {
+        "booking_id": "MB2",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 25000,
+        "currency": "JPY",
+        "booked_at": "2026-01-10T15:30:00.000000Z",
+        "customer_id": "C2",
+        "property_id": "P1",
+        "event_ref": "e2"
+      },
+      {
+        "booking_id": "MB3",
+        "booking_version": 2,
+        "status": "cancelled",
+        "amount_minor": 80000,
+        "currency": "EUR",
+        "booked_at": "2026-01-10T20:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "event_ref": "e4"
+      }
+    ]
+  }
+}

@@ -10,7 +10,6 @@ A check status is exactly `passed`, `failed`, `unavailable` or `pending: <reason
 """
 
 import argparse
-import hashlib
 import json
 import locale
 import os
@@ -21,11 +20,10 @@ import time
 from pathlib import Path
 
 from facts import read_json, read_processes
+from fixture_hash import compute as fixture_hashes
 
-REPO = Path(__file__).resolve().parents[1]
 LOCALES = ["en_US.UTF-8", "tr_TR.UTF-8"]
 STATUS = re.compile(r"(passed|failed|unavailable|pending: \S.*)\Z")
-FIXTURE_DIRS = ["contracts", "scenarios", "booking-analytics/fixtures"]
 
 # Run in a child per locale: setlocale(LC_ALL, "") raises when the locale is not installed,
 # and the weekday name shows the locale's data is in use (2026-10-12 is a Monday).
@@ -90,15 +88,6 @@ def environment(locales, postgres):
     if postgres:
         env["postgres"] = check_postgres()
     return env
-
-
-def fixture_hashes():
-    hashes = {}
-    for top in FIXTURE_DIRS:
-        for path in sorted((REPO / top).rglob("*")) if (REPO / top).is_dir() else []:
-            if path.is_file():
-                hashes[path.relative_to(REPO).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return hashes
 
 
 def services(facts):

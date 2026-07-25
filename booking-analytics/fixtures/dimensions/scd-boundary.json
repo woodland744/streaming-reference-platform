@@ -1,0 +1,49 @@
+{
+  "scenario": "scd-boundary",
+  "revisions": [
+    {
+      "dimension_name": "customer",
+      "natural_key": "C1",
+      "revision": 1,
+      "valid_from": "2026-03-01T00:00:00.000000Z",
+      "recorded_at": "2026-03-01T00:00:00.000000Z",
+      "attributes": {
+        "segment": "leisure"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "property",
+      "natural_key": "P1",
+      "revision": 1,
+      "valid_from": "2026-03-01T00:00:00.000000Z",
+      "recorded_at": "2026-03-01T00:00:00.000000Z",
+      "attributes": {
+        "region": "north"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "property",
+      "natural_key": "P1",
+      "revision": 2,
+      "valid_from": "2026-03-10T00:00:00.000000Z",
+      "recorded_at": "2026-03-10T00:00:00.000000Z",
+      "attributes": {
+        "region": "east"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "property",
+      "natural_key": "P1",
+      "revision": 3,
+      "valid_from": "2026-03-10T00:00:00.000000Z",
+      "recorded_at": "2026-03-11T00:00:00.000000Z",
+      "attributes": {
+        "region": "west"
+      },
+      "phase": 1
+    }
+  ]
+}

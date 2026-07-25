@@ -1,0 +1,16 @@
+{
+  "scenario": "date-region-move",
+  "entries": [
+    {
+      "fee_entry_id": "dm-F1",
+      "booking_id": "DM1",
+      "property_id": "P1",
+      "entry_type": "earned",
+      "fee_minor": 400,
+      "currency": "EUR",
+      "effective_at": "2026-05-01T10:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    }
+  ]
+}

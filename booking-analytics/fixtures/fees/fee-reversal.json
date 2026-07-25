@@ -1,0 +1,93 @@
+{
+  "scenario": "fee-reversal",
+  "entries": [
+    {
+      "fee_entry_id": "fr-F2",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -200,
+      "currency": "EUR",
+      "effective_at": "2026-02-03T00:00:00.000000Z",
+      "reversed_entry_id": "fr-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "fr-F1",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "earned",
+      "fee_minor": 1000,
+      "currency": "EUR",
+      "effective_at": "2026-02-01T10:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "fr-F3",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -300,
+      "currency": "EUR",
+      "effective_at": "2026-02-04T00:00:00.000000Z",
+      "reversed_entry_id": "fr-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "fr-F4",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -600,
+      "currency": "EUR",
+      "effective_at": "2026-02-05T00:00:00.000000Z",
+      "reversed_entry_id": "fr-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "fr-F5",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -100,
+      "currency": "USD",
+      "effective_at": "2026-02-05T12:00:00.000000Z",
+      "reversed_entry_id": "fr-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "fr-F3",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -350,
+      "currency": "EUR",
+      "effective_at": "2026-02-04T00:00:00.000000Z",
+      "reversed_entry_id": "fr-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "fr-F6",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -500,
+      "currency": "EUR",
+      "effective_at": "2026-02-06T00:00:00.000000Z",
+      "reversed_entry_id": "fr-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "fr-F1",
+      "booking_id": "FB1",
+      "property_id": "P1",
+      "entry_type": "earned",
+      "fee_minor": 1000,
+      "currency": "EUR",
+      "effective_at": "2026-02-01T10:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    }
+  ]
+}

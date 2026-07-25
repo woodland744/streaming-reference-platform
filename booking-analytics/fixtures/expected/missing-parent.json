@@ -1,0 +1,246 @@
+{
+  "scenario": "missing-parent",
+  "phases": [
+    {
+      "phase": 1,
+      "publication": "published",
+      "published_phase": 1,
+      "fct_booking_event": [
+        "mp-e1"
+      ],
+      "fct_booking": [
+        {
+          "booking_id": "MP1",
+          "booking_version": 1,
+          "status": "confirmed",
+          "amount_minor": 30000,
+          "currency": "EUR",
+          "booked_at": "2026-08-01T10:00:00.000000Z",
+          "customer_id": "C1",
+          "property_id": "P1",
+          "customer_segment": "leisure",
+          "property_region": "north"
+        }
+      ],
+      "dim_customer_history": [
+        {
+          "natural_key": "C1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "segment": "leisure"
+        },
+        {
+          "natural_key": "C2",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "segment": "business"
+        }
+      ],
+      "dim_property_history": [
+        {
+          "natural_key": "P1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "region": "north"
+        },
+        {
+          "natural_key": "P2",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "region": "south"
+        }
+      ],
+      "fct_booking_fee": [
+        {
+          "fee_entry_id": "mp-F1",
+          "booking_id": "MP1",
+          "property_id": "P1",
+          "entry_type": "earned",
+          "fee_minor": 300,
+          "currency": "EUR",
+          "effective_at": "2026-08-01T10:00:00.000000Z",
+          "property_region": "north",
+          "booking_resolved": true
+        }
+      ],
+      "fee_rejections": [],
+      "fee_retries": [],
+      "staged_reversals": [],
+      "unresolved": [],
+      "mart_booking_daily": [
+        {
+          "date": "2026-08-01",
+          "region": "north",
+          "currency": "EUR",
+          "bookings": 1,
+          "cancelled_bookings": 0,
+          "active_booking_value_minor": 30000
+        }
+      ],
+      "mart_fee_daily": [
+        {
+          "date": "2026-08-01",
+          "region": "north",
+          "currency": "EUR",
+          "net_fee_minor": 300
+        }
+      ],
+      "metrics": [
+        {
+          "filter": {
+            "date_from": "2026-08-01",
+            "date_to": "2026-08-02",
+            "regions": null,
+            "currency": "EUR"
+          },
+          "bookings": 1,
+          "cancellation_rate": {
+            "numerator": 0,
+            "denominator": 1
+          },
+          "active_booking_value_minor": 30000,
+          "net_fee_revenue_minor": 300,
+          "display": {
+            "active_booking_value": "300.00",
+            "net_fee_revenue": "3.00"
+          }
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "publication": "blocked_unresolved",
+      "published_phase": 1,
+      "fct_booking_event": [
+        "mp-e1"
+      ],
+      "fct_booking": [
+        {
+          "booking_id": "MP1",
+          "booking_version": 1,
+          "status": "confirmed",
+          "amount_minor": 30000,
+          "currency": "EUR",
+          "booked_at": "2026-08-01T10:00:00.000000Z",
+          "customer_id": "C1",
+          "property_id": "P1",
+          "customer_segment": "leisure",
+          "property_region": "north"
+        }
+      ],
+      "dim_customer_history": [
+        {
+          "natural_key": "C1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "segment": "leisure"
+        },
+        {
+          "natural_key": "C2",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "segment": "business"
+        }
+      ],
+      "dim_property_history": [
+        {
+          "natural_key": "P1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "region": "north"
+        },
+        {
+          "natural_key": "P2",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "region": "south"
+        }
+      ],
+      "fct_booking_fee": [
+        {
+          "fee_entry_id": "mp-F1",
+          "booking_id": "MP1",
+          "property_id": "P1",
+          "entry_type": "earned",
+          "fee_minor": 300,
+          "currency": "EUR",
+          "effective_at": "2026-08-01T10:00:00.000000Z",
+          "property_region": "north",
+          "booking_resolved": true
+        },
+        {
+          "fee_entry_id": "mp-F2",
+          "booking_id": "MP404",
+          "property_id": "P1",
+          "entry_type": "earned",
+          "fee_minor": 200,
+          "currency": "EUR",
+          "effective_at": "2026-08-02T10:00:00.000000Z",
+          "property_region": "north",
+          "booking_resolved": false
+        }
+      ],
+      "fee_rejections": [],
+      "fee_retries": [],
+      "staged_reversals": [
+        {
+          "fee_entry_id": "mp-F3",
+          "reversed_entry_id": "mp-F999"
+        }
+      ],
+      "unresolved": [
+        {
+          "kind": "fee_booking",
+          "key": "MP404",
+          "referenced_by": "mp-F2"
+        },
+        {
+          "kind": "reversal_parent",
+          "key": "mp-F999",
+          "referenced_by": "mp-F3"
+        }
+      ],
+      "mart_booking_daily": [
+        {
+          "date": "2026-08-01",
+          "region": "north",
+          "currency": "EUR",
+          "bookings": 1,
+          "cancelled_bookings": 0,
+          "active_booking_value_minor": 30000
+        }
+      ],
+      "mart_fee_daily": [
+        {
+          "date": "2026-08-01",
+          "region": "north",
+          "currency": "EUR",
+          "net_fee_minor": 300
+        },
+        {
+          "date": "2026-08-02",
+          "region": "north",
+          "currency": "EUR",
+          "net_fee_minor": 200
+        }
+      ],
+      "metrics": []
+    }
+  ]
+}
