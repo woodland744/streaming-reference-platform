@@ -1,7 +1,8 @@
 package dc.srp.job;
 
-import java.io.IOException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -22,29 +23,16 @@ public class WindowSink implements Sink<WindowCount> {
 
   @Override
   public SinkWriter<WindowCount> createWriter(WriterInitContext context) {
-    JdbcWriter jdbc = new JdbcWriter(config, ms -> { });
-    return new SinkWriter<>() {
+    return new JdbcSinkWriter<>(new JdbcWriter(config, ms -> { })) {
       @Override
-      public void write(WindowCount w, Context ctx) throws IOException {
-        jdbc.inTransaction(c -> {
-          try (PreparedStatement st = c.prepareStatement(UPSERT)) {
-            st.setTimestamp(1, new Timestamp(w.windowStartMillis));
-            st.setTimestamp(2, new Timestamp(w.windowEndMillis));
-            st.setString(3, w.windowKey);
-            st.setLong(4, w.eventCount);
-            st.executeUpdate();
-          }
-        });
-      }
-
-      @Override
-      public void flush(boolean endOfInput) {
-        // every write has already committed
-      }
-
-      @Override
-      public void close() {
-        jdbc.close();
+      void write(WindowCount w, Connection c) throws SQLException {
+        try (PreparedStatement st = c.prepareStatement(UPSERT)) {
+          st.setTimestamp(1, new Timestamp(w.windowStartMillis));
+          st.setTimestamp(2, new Timestamp(w.windowEndMillis));
+          st.setString(3, w.windowKey);
+          st.setLong(4, w.eventCount);
+          st.executeUpdate();
+        }
       }
     };
   }

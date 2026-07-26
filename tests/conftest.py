@@ -1,18 +1,12 @@
 """A freshly migrated database per test, created and dropped by name only when this run made it."""
 
-import os
-import sys
 import uuid
-from pathlib import Path
 
 import psycopg
 import pytest
 from psycopg import sql
 
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "database"))
-
-import migrate  # noqa: E402
+from database import migrate
 
 PREFIX = "srp_test_"
 

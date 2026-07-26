@@ -1,7 +1,8 @@
 package dc.srp.job;
 
-import java.io.IOException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -21,31 +22,18 @@ public class LateRouteSink implements Sink<ValidatedEvent> {
 
   @Override
   public SinkWriter<ValidatedEvent> createWriter(WriterInitContext context) {
-    JdbcWriter jdbc = new JdbcWriter(config, ms -> { });
     long size = config.windowSizeMs;
-    return new SinkWriter<>() {
+    return new JdbcSinkWriter<>(new JdbcWriter(config, ms -> { })) {
       @Override
-      public void write(ValidatedEvent e, Context ctx) throws IOException {
-        jdbc.inTransaction(c -> {
-          try (PreparedStatement st = c.prepareStatement(INSERT)) {
-            st.setString(1, e.eventId);
-            st.setString(2, e.envelopeHash);
-            st.setString(3, e.bookingId);
-            st.setTimestamp(4, new Timestamp(e.eventTimeMillis));
-            st.setTimestamp(5, new Timestamp(e.eventTimeMillis - Math.floorMod(e.eventTimeMillis, size)));
-            st.executeUpdate();
-          }
-        });
-      }
-
-      @Override
-      public void flush(boolean endOfInput) {
-        // every write has already committed
-      }
-
-      @Override
-      public void close() {
-        jdbc.close();
+      void write(ValidatedEvent e, Connection c) throws SQLException {
+        try (PreparedStatement st = c.prepareStatement(INSERT)) {
+          st.setString(1, e.eventId);
+          st.setString(2, e.envelopeHash);
+          st.setString(3, e.bookingId);
+          st.setTimestamp(4, new Timestamp(e.eventTimeMillis));
+          st.setTimestamp(5, new Timestamp(e.eventTimeMillis - Math.floorMod(e.eventTimeMillis, size)));
+          st.executeUpdate();
+        }
       }
     };
   }

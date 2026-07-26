@@ -12,6 +12,7 @@ import sys
 
 import psycopg
 
+from database import migrate
 from producer import canonical, contract, scenarios
 
 ROLE = "loader"
@@ -75,9 +76,6 @@ def main(argv=None):
     parser.add_argument("--phase", type=int)
     parser.add_argument("--dsn", default="")
     args = parser.parse_args(argv)
-    sys.path.insert(0, str(scenarios.REPO / "database"))
-    import migrate
-
     with psycopg.connect(args.dsn, user=ROLE, password=migrate.role_password(ROLE), autocommit=True) as conn:
         for ref, outcome, reason, collided in load(conn, args.scenario, args.phase):
             print(f"{ref}: {outcome}" + (f" {reason}" if reason else "") + (f" (collides with {collided})" if collided else ""))

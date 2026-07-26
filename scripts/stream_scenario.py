@@ -21,9 +21,9 @@ import psycopg
 from psycopg import sql
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO), str(REPO / "database")]
+sys.path.insert(0, str(REPO))
 
-import migrate  # noqa: E402
+from database import migrate  # noqa: E402
 from producer import contract, scenarios, topics  # noqa: E402
 
 RUN_PREFIXES = ("srp_stream_", "srp_loader_")
