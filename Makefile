@@ -14,7 +14,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
-	evidence-header ci lock fixtures-doc scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
+	evidence-header ci lock fixtures-doc migrate scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -71,6 +71,10 @@ ci: stop-extras up-core
 	$(MAKE) test-host
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
 		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed"
+
+# Migrates the stack's database (booking); tests and scenarios migrate databases of their own.
+migrate: stop-extras
+	$(EXCLUSIVE) migrate -- $(DEV) python database/migrate.py
 
 fixtures-doc: stop-extras
 	$(EXCLUSIVE) fixtures-doc -- $(DEV) sh -c 'python scripts/render_fixtures.py > docs/fixtures.md'
