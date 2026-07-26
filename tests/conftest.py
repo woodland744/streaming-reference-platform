@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "database"))
 
 import migrate  # noqa: E402

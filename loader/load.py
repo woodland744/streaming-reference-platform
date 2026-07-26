@@ -1,0 +1,88 @@
+"""Fixture loader (U6, R14): applies a scenario's emissions through the same database
+ingestion function as the Flink sink, one transaction per event in emission order, and appends
+its dimension revisions and fee entries to the source tables.
+
+Usage: python -m loader.load SCENARIO [--phase N] [--dsn DSN]
+(connects as the `loader` role; the default DSN takes host and database from the PG* environment).
+"""
+
+import argparse
+import json
+import sys
+
+import psycopg
+
+from producer import canonical, contract, scenarios
+
+ROLE = "loader"
+
+
+def apply_bytes(conn, raw, source=ROLE):
+    """Validate one raw event and apply it in its own transaction; returns the function's row."""
+    outcome = contract.validate(raw)
+    with conn.transaction():
+        if outcome.reason:
+            return conn.execute("SELECT * FROM ingest.reject_contract(%s, %s, %s)",
+                                (raw, outcome.reason, source)).fetchone()
+        return conn.execute("SELECT * FROM ingest.apply_event(%s, %s, %s, %s::jsonb, %s)",
+                            (raw, outcome.envelope_hash, outcome.business_hash, json.dumps(outcome.event),
+                             source)).fetchone()
+
+
+def _content_hash(entry):
+    return canonical.sha256_hex(canonical.canonical_bytes({k: v for k, v in entry.items() if k != "phase"}))
+
+
+def load_source(conn, name, phase):
+    """Append the scenario's dimension revisions and fee entries for one phase, in file order
+    (source commit order). An identical re-load is a no-op."""
+    for d in scenarios.load_analytics(name, "dimensions")["revisions"]:
+        if d["phase"] == phase:
+            conn.execute(
+                "INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
+                "recorded_at, attributes, content_hash) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s) "
+                "ON CONFLICT (dimension_name, natural_key, revision, content_hash) DO NOTHING",
+                (d["dimension_name"], d["natural_key"], d["revision"], d["valid_from"], d["recorded_at"],
+                 json.dumps(d["attributes"]), _content_hash(d)))
+    for f in scenarios.load_analytics(name, "fees")["entries"]:
+        if f["phase"] == phase:
+            conn.execute(
+                "INSERT INTO source.fee_entry (fee_entry_id, booking_id, property_id, entry_type, fee_minor, "
+                "currency, effective_at, reversed_entry_id, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (fee_entry_id, content_hash) DO NOTHING",
+                (f["fee_entry_id"], f["booking_id"], f["property_id"], f["entry_type"], f["fee_minor"],
+                 f["currency"], f["effective_at"], f["reversed_entry_id"], _content_hash(f)))
+
+
+def load(conn, name, phase=None):
+    """Load one phase (default: every phase in order). Returns [(ref, outcome, reason, collided)]."""
+    s = scenarios.load(name)
+    phases = sorted({e.get("phase", 1) for e in s["emissions"]}) if phase is None else [phase]
+    results = []
+    for p in phases:
+        for e in s["emissions"]:
+            if e.get("phase", 1) == p:
+                results.append((e["ref"], *apply_bytes(conn, scenarios.emission_bytes(e))))
+        if s["analytics"]:
+            with conn.transaction():
+                load_source(conn, name, p)
+    return results
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("scenario", choices=scenarios.names())
+    parser.add_argument("--phase", type=int)
+    parser.add_argument("--dsn", default="")
+    args = parser.parse_args(argv)
+    sys.path.insert(0, str(scenarios.REPO / "database"))
+    import migrate
+
+    with psycopg.connect(args.dsn, user=ROLE, password=migrate.role_password(ROLE), autocommit=True) as conn:
+        for ref, outcome, reason, collided in load(conn, args.scenario, args.phase):
+            print(f"{ref}: {outcome}" + (f" {reason}" if reason else "") + (f" (collides with {collided})" if collided else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
