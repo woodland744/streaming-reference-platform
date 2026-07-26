@@ -22,9 +22,14 @@ dbt, psql) runs in containers built from `Dockerfile`; image pins are listed in
 | `make test-py` / `make test-java` | Python and Java suites in `dev` |
 | `make test-host` | Host-side test of `scripts/run_exclusive.sh` |
 | `make ci` | Everything above, then an evidence header under `docs/evidence/raw/` |
+| `make migrate` | Apply `database/migrations/` to the stack's `booking` database |
+| `make job-jar` | Build `flink/target/booking-job.jar` (the job `flink-client` submits) |
+| `make scenario SCENARIO=<name>` | Run one scenario through Kafka and Flink into its own database and check it against the oracle and the loader (M2: duplicate, reorder, conflict, tombstone, uncancel, contract-rejections, late) |
+| `make scenarios-m2` | All M2 stream scenarios in turn |
+| `make fixtures-doc` | Re-render `docs/fixtures.md` from the fixtures |
 | `make down` | Stop every service and delete this project's volumes |
 
-`make demo`, `verify`, `scenario`, `analytics-demo`, `warehouse-run`, `warehouse-backfill`
+`make demo`, `verify`, `analytics-demo`, `warehouse-run`, `warehouse-backfill`
 and `benchmark-query` print "not yet implemented" and exit 2 until their milestone lands.
 Commands that start `dev` stop the analytics and ops services first, then run through
 `scripts/run_exclusive.sh`: it holds a lock for the whole command, refuses while another

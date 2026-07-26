@@ -34,6 +34,7 @@ POLICY = {
     "producer": ("tools", "host"),
     "probe": ("tools", "host"),
     "dev": ("tools", "host"),
+    "flink-client": ("tools", "flink"),
 }
 # Process uids of the image users, as the official images define them.
 IMAGE_UIDS = {"appuser": 1000, "flink": 9999, "postgres": 999, "nobody": 65534}
@@ -43,6 +44,7 @@ COMBINATIONS = {
     "demo": CORE + ["warehouse-runner", "dashboard", "prometheus", "grafana", "producer"],
     "test": CORE + ["producer", "dev"],
     "m7": CORE + ["warehouse-runner", "prometheus", "grafana", "producer", "probe"],
+    "submit": CORE + ["flink-client"],
 }
 BUDGET_CPUS = 3.0
 BUDGET_MIB = 5 * 1024

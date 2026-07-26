@@ -6,7 +6,7 @@ written. Before an emission that a barrier names, the producer flushes and waits
 barrier's provisional window row exists in PostgreSQL (KTD36). The emission manifest records
 each emission's partition, offset, SHA-256 and delivery time, and the final emission time.
 
-Usage: python -m producer.produce SCENARIO --topic TOPIC --manifest PATH
+Usage: python -m producer.produce SCENARIO --topic TOPIC [--manifest PATH|-]
        [--bootstrap kafka:9092] [--dsn DSN] [--barrier-timeout 180]
 """
 
@@ -80,7 +80,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("scenario", choices=scenarios.names())
     parser.add_argument("--topic", required=True)
-    parser.add_argument("--manifest", required=True)
+    parser.add_argument("--manifest", default="-", help="file to write, or - for stdout (the default)")
     parser.add_argument("--bootstrap", default="kafka:9092")
     parser.add_argument("--dsn", default="", help="database the job writes to, for barriers")
     parser.add_argument("--barrier-timeout", type=float, default=180.0)
@@ -90,10 +90,13 @@ def main(argv=None):
 
     conninfo = psycopg.conninfo.make_conninfo(args.dsn, user=OBSERVER, password=migrate.role_password(OBSERVER))
     manifest = produce(args.scenario, args.bootstrap, args.topic, conninfo, args.barrier_timeout)
-    with open(args.manifest, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
-        f.write("\n")
-    print(f"produced {len(manifest['emissions'])} emissions to {args.topic}; manifest {args.manifest}")
+    text = json.dumps(manifest, indent=2) + "\n"
+    if args.manifest == "-":
+        sys.stdout.write(text)
+    else:
+        with open(args.manifest, "w", encoding="utf-8") as f:
+            f.write(text)
+    print(f"produced {len(manifest['emissions'])} emissions to {args.topic}", file=sys.stderr)
     return 0
 
 

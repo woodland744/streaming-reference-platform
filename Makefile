@@ -14,7 +14,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
-	evidence-header ci lock fixtures-doc migrate scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
+	evidence-header ci lock fixtures-doc migrate job-jar scenarios-m2 scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -84,8 +84,18 @@ lock: stop-extras
 		/tmp/.local/bin/uv pip compile --quiet --generate-hashes --python-version 3.12 \
 		--python-platform x86_64-unknown-linux-gnu --no-header -o requirements.lock requirements.in'
 
-scenario:
-	bash scripts/scenario.sh $(SCENARIO)
+# The job jar that flink-client submits (flink/target/booking-job.jar).
+job-jar: stop-extras
+	$(EXCLUSIVE) job-jar -- $(DEV) mvn -B -q -f flink/pom.xml -DskipTests package
+
+# One stream scenario run (KTD40). Its steps start one tools container at a time, the largest
+# being dev, so the budget check counts dev.
+scenario: stop-extras up-core
+	$(EXCLUSIVE) --starts dev scenario-$(SCENARIO) -- bash scripts/scenario.sh $(SCENARIO)
+
+M2_SCENARIOS := duplicate reorder conflict tombstone uncancel contract-rejections late
+scenarios-m2:
+	for s in $(M2_SCENARIOS); do $(MAKE) scenario SCENARIO=$$s || exit 1; done
 
 dbt-build test-dashboard slo-run demo verify analytics-demo warehouse-run warehouse-backfill benchmark-query:
 	$(NOT_YET)

@@ -1,0 +1,110 @@
+package dc.srp.job;
+
+import java.io.IOException;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.function.LongConsumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * A JDBC connection with the KTD6/KTD10 retry rule: SQLSTATE classes 08 (connection), 40001,
+ * 40P01 and 57P0x are transient and retried with bounded exponential backoff, reconnecting
+ * after a connection error; anything else, or exhausting the attempts, fails the task.
+ */
+final class JdbcWriter implements AutoCloseable {
+  private static final Logger LOG = LoggerFactory.getLogger(JdbcWriter.class);
+  static final int MAX_ATTEMPTS = 8;
+  static final long BASE_BACKOFF_MS = 100;
+  static final long MAX_BACKOFF_MS = 5000;
+
+  interface Work {
+    void run(Connection connection) throws SQLException;
+  }
+
+  private final JobConfig config;
+  private final LongConsumer onRetry;
+  private Connection connection;
+
+  JdbcWriter(JobConfig config, LongConsumer onRetry) {
+    this.config = config;
+    this.onRetry = onRetry;
+  }
+
+  static boolean transientState(String sqlState) {
+    return sqlState != null && (sqlState.startsWith("08") || sqlState.equals("40001")
+        || sqlState.equals("40P01") || sqlState.startsWith("57P0"));
+  }
+
+  static long backoffMs(int attempt) {
+    return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS << Math.min(attempt, 20));
+  }
+
+  /** Runs work in one transaction, retrying transient failures; returns the attempts used. */
+  int inTransaction(Work work) throws IOException {
+    for (int attempt = 0; ; attempt++) {
+      try {
+        Connection c = connection();
+        try {
+          work.run(c);
+          c.commit();
+          return attempt + 1;
+        } catch (SQLException e) {
+          rollbackQuietly(c);
+          throw e;
+        }
+      } catch (SQLException e) {
+        if (!transientState(e.getSQLState()) || attempt + 1 >= MAX_ATTEMPTS) {
+          throw new IOException("database write failed after " + (attempt + 1) + " attempt(s), SQLSTATE "
+              + e.getSQLState(), e);
+        }
+        if (e.getSQLState().startsWith("08")) {
+          closeQuietly();
+        }
+        long sleep = backoffMs(attempt);
+        LOG.warn("transient database error (SQLSTATE {}), retry {} in {} ms", e.getSQLState(), attempt + 1, sleep);
+        onRetry.accept(sleep);
+        try {
+          Thread.sleep(sleep);
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          throw new IOException("interrupted while retrying", ie);
+        }
+      }
+    }
+  }
+
+  private Connection connection() throws SQLException {
+    if (connection == null || connection.isClosed()) {
+      connection = DriverManager.getConnection(config.jdbcUrl, config.jdbcUser, config.jdbcPassword);
+      connection.setAutoCommit(false);
+    }
+    return connection;
+  }
+
+  private static void rollbackQuietly(Connection c) {
+    try {
+      c.rollback();
+    } catch (SQLException ignored) {
+      // the connection is broken; the retry reconnects
+    }
+  }
+
+  private void closeQuietly() {
+    try {
+      if (connection != null) {
+        connection.close();
+      }
+    } catch (SQLException ignored) {
+      // closing a broken connection
+    } finally {
+      connection = null;
+    }
+  }
+
+  @Override
+  public void close() {
+    closeQuietly();
+  }
+}

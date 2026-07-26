@@ -5,6 +5,7 @@ name: dc-streaming-reference-platform
 #   demo = core + analytics + ops + producer          2.90 CPUs, 5056 MiB
 #   test = core + producer + dev                      3.00 CPUs, 4800 MiB
 #   m7   = core + warehouse-runner + ops + producer + probe (dashboard stopped)
+#   submit = core + flink-client                     2.30 CPUs, 3904 MiB
 # scripts/check_compose.py enforces the limits, users, labels and isolation rules.
 
 x-labels: &labels
@@ -233,6 +234,22 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # Submits and cancels jobs (`flink run`, `flink cancel`) against the JobManager's REST port,
+  # so the client JVM never runs inside the JobManager's memory limit (KTD39). Run with
+  # `docker compose run --rm flink-client flink ...`; it reads the jar from flink/target.
+  flink-client:
+    <<: *flink
+    profiles: [tools]
+    cpus: 0.50
+    mem_limit: 640m
+    memswap_limit: 640m
+    environment:
+      TZ: UTC
+      JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
+      JVM_ARGS: -Xmx256m -XX:MaxMetaspaceSize=160m
+    volumes:
+      - ./flink/target:/opt/job:ro
 
   producer:
     <<: *python
