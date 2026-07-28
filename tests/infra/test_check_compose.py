@@ -380,6 +380,7 @@ def host_config(**changes):
         ("bind_outside_repo", lambda c: c["Mounts"].append({"Type": "bind", "Source": "/home", "Destination": "/h"})),
         ("port_not_localhost", host_config(PortBindings={"8081/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18081"}]})),
         ("port_not_localhost", host_config(PortBindings={"8081/tcp": [{"HostIp": "", "HostPort": "18081"}]})),
+        ("container_restarted", lambda c: c.update(RestartCount=1)),
         ("uncapped_running", host_config(NanoCpus=0)),
         ("uncapped_running", host_config(Memory=0, MemorySwap=0)),
         ("unlabelled", lambda c: c["Config"]["Labels"].pop("jobs.team")),

@@ -103,6 +103,10 @@
           <artifactId>maven-install-plugin</artifactId>
           <version>3.1.4</version>
         </plugin>
+        <plugin>
+          <artifactId>maven-dependency-plugin</artifactId>
+          <version>3.8.1</version>
+        </plugin>
       </plugins>
     </pluginManagement>
     <plugins>
@@ -113,7 +117,28 @@
           <argLine>-Xmx384m -XX:MaxMetaspaceSize=192m</argLine>
         </configuration>
       </plugin>
-      <!-- booking-job.jar: the job with the Kafka connector, JDBC driver and Jackson; Flink itself is provided. -->
+      <!-- target/lib: the runtime dependencies (Kafka connector and client, JDBC driver, Jackson). The flink-job
+           image puts them in Flink's lib/, so they load once in the system class loader; loaded from each job's
+           class loader they leaked about 14 MB of metaspace per job (DriverManager keeps the driver, KTD42). -->
+      <plugin>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>runtime-lib</id>
+            <phase>package</phase>
+            <goals>
+              <goal>copy-dependencies</goal>
+            </goals>
+            <configuration>
+              <includeScope>runtime</includeScope>
+              <outputDirectory>${project.build.directory}/lib</outputDirectory>
+              <!-- flink-dist already contains commons-lang3; one copy on the classpath. -->
+              <excludeArtifactIds>commons-lang3</excludeArtifactIds>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- booking-job.jar: only this project's classes and the contract files. -->
       <plugin>
         <artifactId>maven-shade-plugin</artifactId>
         <executions>
@@ -125,6 +150,11 @@
             <configuration>
               <finalName>booking-job</finalName>
               <createDependencyReducedPom>false</createDependencyReducedPom>
+              <artifactSet>
+                <includes>
+                  <include>dc.srp:booking-job</include>
+                </includes>
+              </artifactSet>
               <filters>
                 <filter>
                   <artifact>*:*</artifact>

@@ -260,6 +260,10 @@ def check_containers(config, host, containers, processes):
             fail("container_limit_mismatch",
                  f"{name} runs with {cpus} CPUs / {mem} bytes, compose says "
                  f"{svc.get('cpus')} / {svc.get('mem_limit')}")
+        if c.get("RestartCount"):
+            # A restart replaces the container's cgroup, so its memory.events start again from
+            # zero: limit hits before the restart would go unseen (KTD42).
+            fail("container_restarted", f"{name} restarted {c['RestartCount']} time(s); memory.events were reset")
         if hc.get("MemorySwap") != mem:
             fail("swap_not_capped", f"{name} swap limit {hc.get('MemorySwap')} != memory limit {mem}")
         check_container_isolation(fail, name, hc, c.get("Mounts") or [], host["repo_root"])

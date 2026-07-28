@@ -20,7 +20,8 @@ NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 help:
 	@echo "build up up-core down check-compose test-py test-java test-host evidence-header ci lock"
 
-build:
+# The flink-job image copies flink/target/lib, so the job jar is built first.
+build: job-jar
 	$(COMPOSE) --profile '*' build
 
 # The demo combination: core, analytics and ops (2.90 CPUs, 5056 MiB of limits). Starting

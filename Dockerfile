@@ -4,7 +4,8 @@
 # Targets:
 #   python-runtime  producer, loader, warehouse runner, dashboard, probe
 #   dev             python-runtime plus Temurin 17, Maven and psql (tests, dbt, Maven builds)
-#   flink-job       JobManager and TaskManager (the job jar is added in U7)
+#   flink-job       JobManager, TaskManager and flink-client, with the job's runtime dependencies in lib/
+#                   (run `make job-jar` first; the job jar itself is mounted from flink/target)
 
 FROM maven:3.9-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 AS maven
 
@@ -48,4 +49,7 @@ USER root
 # The checkpoint volume inherits this directory's owner on first mount (KTD2).
 RUN mkdir -p /opt/flink/checkpoints && chown flink:flink /opt/flink/checkpoints
 COPY --chown=flink:flink flink/conf/config.yaml /opt/flink/conf/config.yaml
+# The job's runtime dependencies (built by `make job-jar` into flink/target/lib) load from lib/
+# in the system class loader, so job class loaders can be collected after cancel (KTD42).
+COPY flink/target/lib/ /opt/flink/lib/
 USER flink

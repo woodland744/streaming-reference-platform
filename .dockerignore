@@ -1,3 +1,4 @@
 *
 !requirements.lock
 !flink/conf/
+!flink/target/lib/
