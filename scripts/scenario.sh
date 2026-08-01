@@ -1,26 +1,41 @@
 #!/usr/bin/env bash
-# Host-side stream scenario driver (KTD13, KTD40). Runs one scenario through Kafka and Flink
-# into a database of its own, checks it against the oracle and against a loader run of the
-# same scenario, then cancels the job and drops what this run created.
-# Each step is one container at a time; run it under scripts/run_exclusive.sh (make scenario).
-# Usage: bash scripts/scenario.sh SCENARIO
+# Host-side stream scenario driver (KTD13, KTD40, KTD46, KTD48). Runs one scenario through Kafka
+# and Flink into a database of its own and checks it against the oracle and against a loader run
+# of the same input. Container lifecycle steps (stopping the JobManager or PostgreSQL) run here;
+# every check runs in a container. Each step is one tools container at a time, except the outage
+# run's metric sampler, which runs beside the producer (two 0.2-CPU containers, within the dev
+# allowance run_exclusive counts). Run it under scripts/run_exclusive.sh (make scenario).
+# Usage: bash scripts/scenario.sh SCENARIO      FAULT=off runs the crash scenario without its fault
+#                                               (the negative control).
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
 export UID GID="${GID:-$(id -g)}"
 scenario=${1:?usage: scenario.sh SCENARIO}
+fault=${FAULT:-on}
 case "$scenario" in
-  duplicate|reorder|conflict|tombstone|uncancel|contract-rejections|late) ;;
-  *) echo "scenario $scenario: not runnable on the stream yet (M3+)" >&2; exit 2 ;;
+  duplicate|reorder|conflict|tombstone|uncancel|contract-rejections|late) kind=plain ;;
+  crash) kind=crash ;;
+  jobmanager-restart) kind=jobmanager ;;
+  replay) kind=replay ;;
+  db-outage) kind=outage ;;
+  *) echo "scenario $scenario: not runnable on the stream" >&2; exit 2 ;;
 esac
+# The outage run uses seeded generated volume, enough for the sink's backpressure to reach the source.
+OUTAGE_SEED=11
+OUTAGE_COUNT=3000
+OUTAGE_BEFORE=500
 
 run="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-slug=$(printf '%s' "$scenario" | tr -c 'a-z0-9\n' '_')
+label=$scenario
+[ "$kind" = crash ] && [ "$fault" = off ] && label="$scenario-fault-off"
+slug=$(printf '%s' "$label" | tr -c 'a-z0-9\n' '_')
 db="srp_stream_${slug}_$(printf '%s' "$run" | tr -c 'A-Za-z0-9\n' '_' | tr 'A-Z' 'a-z')"
-topic="booking-${scenario}-${run}"
-group="ingest-${scenario}-${run}"
-out="docs/evidence/raw/scenario-${scenario}-${run}"
+topic="booking-${label}-${run}"
+group="ingest-${label}-${run}"
+replay_id="replay-${run}"
+out="docs/evidence/raw/scenario-${label}-${run}"
 mkdir -p "$out"
 config="scenarios/config/default.json"
 setting() { sed -n "s/^ *\"$1\": *\([0-9]*\),*$/\1/p" "$config"; }
@@ -38,20 +53,17 @@ flink() {  # flink ACTION ARGS...: the -D options must precede the jar and the j
   compose run --rm --no-deps flink-client sh -c "$measured" sh \
     flink "$action" -Drest.address=flink-jobmanager -Drest.port=8081 "$@"
 }
+restarts() { docker inspect -f '{{.RestartCount}}' "$(compose ps -q "$1")"; }
 
 job=""
+jobs=()
 topic_created=0
-job_name="booking-ingestion $topic"
 
-# Cancel this run's job: by JobID when known, otherwise by its unique name in `flink list`.
+# Cancel every running job of this run: by JobID when known, otherwise by name in `flink list`.
 cancel_job() {
   local ids
-  if [ -n "$job" ]; then
-    ids=$job
-  else
-    flink list -r > "$out/list.log" 2>&1 || return 1
-    ids=$(grep -F " : $job_name (" "$out/list.log" | sed -n 's/^.* : \([0-9a-f]\{32\}\) : .*$/\1/p' || true)
-  fi
+  flink list -r > "$out/list.log" 2>&1 || return 1
+  ids=$(grep -F -e "$topic" -e "$replay_id" "$out/list.log" | sed -n 's/^.* : \([0-9a-f]\{32\}\) : .*$/\1/p' || true)
   for id in $ids; do
     flink cancel "$id" >> "$out/cancel.log" 2>&1 || return 1
   done
@@ -59,11 +71,11 @@ cancel_job() {
 }
 
 # Drops only what this run created: the database carries the run's marker, and the topic is
-# deleted only if this run created it. If the job cannot be cancelled, nothing is dropped.
+# deleted only if this run created it. If a job cannot be cancelled, nothing is dropped.
 cleanup() {
   status=$?
   if ! cancel_job; then
-    echo "scenario $scenario: could not cancel job $job_name; keeping $db and $topic (see $out/cancel.log)" >&2
+    echo "scenario $label: could not cancel this run's jobs; keeping $db and $topic (see $out/cancel.log)" >&2
     exit 1
   fi
   if [ "$topic_created" = 1 ]; then
@@ -72,32 +84,157 @@ cleanup() {
   if [ "${KEEP_DB:-0}" != 1 ]; then
     dev python scripts/stream_scenario.py drop-db "$db" "$run" > "$out/drop-db.log" 2>&1 || status=1
   fi
-  echo "scenario $scenario: exit $status; logs in $out"
+  echo "scenario $label: exit $status; logs in $out"
   exit "$status"
 }
 trap cleanup EXIT
 
-echo "scenario $scenario: database $db, topic $topic"
+submit() {  # submit LOG EXTRA_ARGS...: submits the job and appends its JobID to jobs
+  local log=$1
+  shift
+  flink run -d /opt/job/booking-job.jar --bootstrap kafka:9092 --topic "$topic" \
+    --jdbc-url "jdbc:postgresql://postgres:5432/$db" "$@" > "$out/$log" 2>&1
+  job=$(sed -n 's/.*JobID \([0-9a-f]\{32\}\).*/\1/p' "$out/$log" | head -n 1)
+  [ -n "$job" ] || { echo "no JobID in $out/$log" >&2; exit 1; }
+  jobs+=("$job")
+  echo "scenario $label: job $job ($log)"
+}
+default_args() {
+  echo "--window-size-ms $(setting window_size_ms) --watermark-delay-ms $(setting watermark_delay_ms)" \
+       "--allowed-lateness-ms $(setting allowed_lateness_ms) --idle-timeout-ms $(setting idle_timeout_ms)" \
+       "--checkpoint-interval-ms $(setting checkpoint_interval_ms)"
+}
+produce() {  # produce MANIFEST ARGS...
+  local manifest=$1
+  shift
+  producer python -m producer.produce "$@" --topic "$topic" --dsn "host=postgres dbname=$db" \
+    > "$out/$manifest" 2>> "$out/produce.log"
+}
+steps() { producer python scripts/recovery_steps.py "$@"; }
+
+echo "scenario $label: database $db, topic $topic"
 dev python scripts/stream_scenario.py create-db "$db" "$run" > "$out/create-db.log" 2>&1
 producer python scripts/stream_scenario.py ensure-topic "$topic" > "$out/topic.log" 2>&1
 topic_created=1
 
-flink run -d /opt/job/booking-job.jar \
-  --bootstrap kafka:9092 --topic "$topic" --group "$group" \
-  --jdbc-url "jdbc:postgresql://postgres:5432/$db" \
-  --window-size-ms "$(setting window_size_ms)" --watermark-delay-ms "$(setting watermark_delay_ms)" \
-  --allowed-lateness-ms "$(setting allowed_lateness_ms)" --idle-timeout-ms "$(setting idle_timeout_ms)" \
-  --checkpoint-interval-ms "$(setting checkpoint_interval_ms)" > "$out/submit.log" 2>&1
-job=$(sed -n 's/.*JobID \([0-9a-f]\{32\}\).*/\1/p' "$out/submit.log" | head -n 1)
-[ -n "$job" ] || { echo "no JobID in $out/submit.log" >&2; exit 1; }
-echo "scenario $scenario: job $job"
+if [ "$kind" = outage ]; then
+  # shellcheck disable=SC2046
+  submit submit.log --group "$group" $(default_args)
+else
+  # shellcheck disable=SC2046
+  submit submit.log --group "$group" $(steps job-args "$scenario" --fault "$fault" 2> "$out/job-args.log")
+  eval "$(steps refs "$scenario" 2> "$out/refs.log")"
+fi
 
-producer python -m producer.produce "$scenario" --topic "$topic" --dsn "host=postgres dbname=$db" \
-  > "$out/emission-manifest.json" 2> "$out/produce.log"
-producer python scripts/stream_scenario.py wait "$db" "$scenario" > "$out/wait.log" 2>&1
+case "$kind" in
+  plain)
+    produce emission-manifest.json "$scenario"
+    producer python scripts/stream_scenario.py wait "$db" "$scenario" > "$out/wait.log" 2>&1
+    cancel_job
+    dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/emission-manifest.json" "$out/report.json" \
+      > "$out/check.log" 2>&1 ;;
 
-# Cancel before checking, so dev runs beside core only (the test combination).
-cancel_job
-dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/emission-manifest.json" "$out/report.json" \
-  > "$out/check.log" 2>&1
-echo "scenario $scenario: $(sed -n 's/^  "status": "\(.*\)",*$/\1/p' "$out/report.json" | tail -n 1)"
+  crash)
+    # 40 events, then a completed checkpoint; the rest makes the sink halt the TaskManager after
+    # commit 50 (fault on), between that checkpoint and the next. restart: on-failure brings it back.
+    tm_before=$(restarts flink-taskmanager)
+    produce manifest-1.json "$scenario" --to-ref "$checkpoint_before"
+    steps wait-count "$db" "$checkpoint_before_index" > "$out/wait-1.log" 2>&1
+    steps wait-checkpoint "$job" > "$out/checkpoint.json" 2> "$out/wait-checkpoint.log"
+    produce manifest-2.json "$scenario" --from-ref "$checkpoint_before"
+    steps wait-count "$db" "$total" > "$out/wait-2.log" 2>&1
+    tm_after=$(restarts flink-taskmanager)
+    if [ "$tm_after" != "$tm_before" ]; then
+      bash scripts/stack_baseline.sh accept flink-taskmanager "scenario $label run $run: injected halt" \
+        > "$out/baseline-accept.log" 2>&1
+    fi
+    printf '{"checkpoint": %s, "taskmanager_restarts": %s, "jobs": ["%s"], "fault": "%s"}\n' \
+      "$(cat "$out/checkpoint.json")" "$((tm_after - tm_before))" "$job" "$fault" > "$out/recovery-facts.json"
+    cancel_job
+    dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
+      "$out/manifest-2.json" > "$out/merge.log" 2>&1
+    dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/emission-manifest.json" "$out/report.json" \
+      --recovery "$out/recovery-facts.json" --fault "$fault" > "$out/check.log" 2>&1 ;;
+
+  jobmanager)
+    # Checkpoint after the first segment, apply the second, restart the JobManager before the next
+    # checkpoint; without HA the job is gone and is resubmitted from the committed offsets (KTD7).
+    first=$job
+    produce manifest-1.json "$scenario" --to-ref "$checkpoint_before"
+    steps wait-count "$db" "$checkpoint_before_index" > "$out/wait-1.log" 2>&1
+    steps wait-checkpoint "$job" > "$out/checkpoint.json" 2> "$out/wait-checkpoint.log"
+    produce manifest-2.json "$scenario" --from-ref "$checkpoint_before" --to-ref "$restart_before"
+    steps wait-count "$db" "$restart_before_index" > "$out/wait-2.log" 2>&1
+    tm_before=$(restarts flink-taskmanager)
+    compose restart flink-jobmanager > "$out/jobmanager-restart.log" 2>&1
+    compose --profile core up -d --wait --wait-timeout 300 >> "$out/jobmanager-restart.log" 2>&1
+    bash scripts/stack_baseline.sh accept flink-jobmanager "scenario $label run $run: JobManager restart" \
+      > "$out/baseline-accept.log" 2>&1
+    if [ "$(restarts flink-taskmanager)" != "$tm_before" ]; then
+      bash scripts/stack_baseline.sh accept flink-taskmanager "scenario $label run $run: TaskManager restarted with the JobManager" \
+        >> "$out/baseline-accept.log" 2>&1
+    fi
+    job=""
+    # shellcheck disable=SC2046
+    submit resubmit.log --group "$group" $(steps job-args "$scenario" 2>> "$out/job-args.log")
+    produce manifest-3.json "$scenario" --from-ref "$restart_before"
+    steps wait-count "$db" "$total" > "$out/wait-3.log" 2>&1
+    printf '{"checkpoint": %s, "jobs": ["%s", "%s"]}\n' "$(cat "$out/checkpoint.json")" "$first" "$job" \
+      > "$out/recovery-facts.json"
+    cancel_job
+    dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
+      "$out/manifest-2.json" "$out/manifest-3.json" > "$out/merge.log" 2>&1
+    dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/emission-manifest.json" "$out/report.json" \
+      --recovery "$out/recovery-facts.json" > "$out/check.log" 2>&1 ;;
+
+  replay)
+    # Live run, then a recorded full replay of the topic in bounded replay mode, then the live job
+    # again; the replay is complete only if every record was a no-op and no digest moved (R11).
+    produce emission-manifest.json "$scenario"
+    producer python scripts/stream_scenario.py wait "$db" "$scenario" > "$out/wait.log" 2>&1
+    offsets=$(dev python scripts/recovery_steps.py replay-record "$db" "$topic" "$out/emission-manifest.json" \
+      "$replay_id" 2> "$out/replay-record.log")
+    cancel_job
+    # shellcheck disable=SC2086
+    submit replay-submit.log --group "$replay_id" --replay-id "$replay_id" $offsets
+    replay_job=$job
+    steps wait-job "$replay_job" FINISHED > "$out/replay-wait.log" 2>&1
+    job=""
+    dev python scripts/recovery_steps.py replay-verify "$db" "$replay_id" "$replay_job" "$out/replay-report.json" \
+      > "$out/replay-verify.log" 2>&1
+    # shellcheck disable=SC2046
+    submit resubmit.log --group "$group" $(steps job-args "$scenario" 2>> "$out/job-args.log")
+    steps wait-count "$db" "$total" > "$out/wait-live.log" 2>&1
+    sleep 15  # the live job re-reads anything past its committed offsets
+    printf '{"replay": %s}\n' "$(cat "$out/replay-report.json")" > "$out/recovery-facts.json"
+    cancel_job
+    dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/emission-manifest.json" "$out/report.json" \
+      --recovery "$out/recovery-facts.json" > "$out/check.log" 2>&1 ;;
+
+  outage)
+    # Stop PostgreSQL while volume flows: the sink retries, backpressure reaches the source, and
+    # after PostgreSQL returns every event is applied (R13).
+    produce manifest-1.json --generated "$OUTAGE_SEED" "$OUTAGE_COUNT" --to-index "$OUTAGE_BEFORE"
+    steps wait-count "$db" "$OUTAGE_BEFORE" > "$out/wait-1.log" 2>&1
+    steps sample-metrics "$job" 120 > "$out/metric-samples.jsonl" 2> "$out/sampler.log" &
+    sampler=$!
+    sleep 4
+    stop_ms=$(date +%s%3N)
+    compose stop postgres > "$out/postgres-stop.log" 2>&1
+    produce manifest-2.json --generated "$OUTAGE_SEED" "$OUTAGE_COUNT" --from-index "$OUTAGE_BEFORE"
+    sleep 30
+    compose --profile core up -d --wait --wait-timeout 300 postgres > "$out/postgres-start.log" 2>&1
+    start_ms=$(date +%s%3N)
+    printf '{"stop_requested_ms": %s, "started_ms": %s}\n' "$stop_ms" "$start_ms" > "$out/outage.json"
+    bash scripts/stack_baseline.sh accept postgres "scenario $label run $run: PostgreSQL outage" \
+      > "$out/baseline-accept.log" 2>&1
+    wait "$sampler"
+    steps wait-count "$db" "$OUTAGE_COUNT" --timeout 600 > "$out/wait-2.log" 2>&1
+    cancel_job
+    dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
+      "$out/manifest-2.json" > "$out/merge.log" 2>&1
+    dev python scripts/recovery_steps.py check-generated "$db" "$OUTAGE_SEED" "$OUTAGE_COUNT" \
+      "$out/emission-manifest.json" "$out/report.json" "$out/metric-samples.jsonl" "$out/outage.json" \
+      > "$out/check.log" 2>&1 ;;
+esac
+echo "scenario $label: $(sed -n 's/^  "status": "\(.*\)",*$/\1/p' "$out/report.json" | tail -n 1)"

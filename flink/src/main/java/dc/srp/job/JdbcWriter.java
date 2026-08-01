@@ -42,6 +42,11 @@ final class JdbcWriter implements AutoCloseable {
   private Connection connection;
 
   JdbcWriter(JobConfig config, LongConsumer onRetry) {
+    this(config, onRetry, java.util.List.of());
+  }
+
+  /** sessionSetup runs on every new connection, before any work (KTD48: job id and attempt). */
+  JdbcWriter(JobConfig config, LongConsumer onRetry, java.util.List<String> sessionSetup) {
     this(() -> {
       Properties props = new Properties();
       props.setProperty("user", config.jdbcUser);
@@ -49,7 +54,13 @@ final class JdbcWriter implements AutoCloseable {
       props.setProperty("socketTimeout", SOCKET_TIMEOUT_S);
       props.setProperty("connectTimeout", CONNECT_TIMEOUT_S);
       props.setProperty("tcpKeepAlive", "true");
-      return DriverManager.getConnection(config.jdbcUrl, props);
+      Connection c = DriverManager.getConnection(config.jdbcUrl, props);
+      try (java.sql.Statement st = c.createStatement()) {
+        for (String statement : sessionSetup) {
+          st.execute(statement);
+        }
+      }
+      return c;
     }, onRetry, Thread::sleep);
   }
 

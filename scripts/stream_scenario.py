@@ -6,10 +6,12 @@
   delete-topic TOPIC RUN      delete a topic whose name carries this run id (producer)
   wait DB SCENARIO            wait until every emission's Kafka coordinates have an attempt and every
                               declared late event is in the late route (producer, observer role)
-  check DB SCENARIO MANIFEST REPORT
+  check DB SCENARIO MANIFEST REPORT [--recovery FACTS] [--fault on|off]
                               compare DB with the oracle and with a fresh loader run of the same
                               scenario; write a JSON report whatever the outcome; exit 1 on any
-                              difference (dev)
+                              difference (dev). With --recovery (M3) the late-route and window checks
+                              are skipped, because a restart resets the watermark, and the scenario's
+                              recovery assertions (recovery_steps.py) run against the driver's facts.
 """
 
 import argparse
@@ -24,6 +26,7 @@ from psycopg import sql
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
 
 from database import migrate  # noqa: E402
 from producer import scenarios, topics  # noqa: E402
@@ -120,7 +123,7 @@ def wait(db, name, timeout):
     return 1
 
 
-def check(db, name, manifest_path, report_path):
+def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
     """Oracle, attempts by coordinate, late-route and window bounds, and loader-versus-stream
     digests. Every check is recorded, so the report is written even when one fails."""
     from loader import load
@@ -178,8 +181,15 @@ def check(db, name, manifest_path, report_path):
 
         record("stream_matches_oracle", oracle)
         record("every_emission_attempted", every_emission_attempted)
-        record("late_route_within_bounds", late_route)
-        record("late_not_in_windows", late_not_in_windows)
+        if recovery_path is None:
+            record("late_route_within_bounds", late_route)
+            record("late_not_in_windows", late_not_in_windows)
+        else:
+            from recovery_steps import recovery_checks
+
+            facts = json.loads(Path(recovery_path).read_bytes())
+            report["recovery_facts"] = facts
+            record("recovery", lambda: recovery_checks(conn, s, facts, fault))
 
     loader_db = "srp_loader_" + uuid.uuid4().hex[:12]
     loader_run = "loader-" + loader_db
@@ -225,6 +235,8 @@ def main(argv=None):
     c.add_argument("scenario", choices=scenarios.names())
     c.add_argument("manifest")
     c.add_argument("report")
+    c.add_argument("--recovery")
+    c.add_argument("--fault", choices=("on", "off"), default="on")
     args = parser.parse_args(argv)
     if args.command == "create-db":
         create_db(args.name, args.run)
@@ -237,7 +249,7 @@ def main(argv=None):
     elif args.command == "wait":
         return wait(args.db, args.scenario, args.timeout)
     elif args.command == "check":
-        return check(args.db, args.scenario, args.manifest, args.report)
+        return check(args.db, args.scenario, args.manifest, args.report, args.recovery, args.fault)
     return 0
 
 

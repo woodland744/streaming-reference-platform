@@ -61,14 +61,15 @@ def test_functions_do_not_run_as_superuser(db):
 
 LOGIN_ROLES = ("ingest_writer", "loader", "warehouse_runner", "dashboard_reader", "observer")
 INGEST_TABLES = ("currency", "ledger", "booking_current", "rejection", "ingest_attempt", "late_route",
-                 "window_provisional")
+                 "window_provisional", "fault_log")
 SOURCE_TABLES = ("dimension_revision", "fee_entry")
 PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 # The full KTD8/KTD38 grant matrix: (role, schema.table) -> granted privileges. Everything absent
 # from it must be denied.
 GRANTS = {
     **{("ingest_writer", "ingest.late_route"): {"SELECT", "INSERT"},
-       ("ingest_writer", "ingest.window_provisional"): {"SELECT", "INSERT", "UPDATE"}},
+       ("ingest_writer", "ingest.window_provisional"): {"SELECT", "INSERT", "UPDATE"},
+       ("ingest_writer", "ingest.fault_log"): {"SELECT", "INSERT"}},
     **{("loader", f"source.{t}"): {"SELECT", "INSERT"} for t in SOURCE_TABLES},
     **{(r, f"ingest.{t}"): {"SELECT"} for r in ("warehouse_runner", "observer") for t in INGEST_TABLES},
     **{(r, f"source.{t}"): {"SELECT"} for r in ("warehouse_runner", "observer") for t in SOURCE_TABLES},
@@ -76,7 +77,8 @@ GRANTS = {
 FUNCTIONS = {"ingest.apply_event(bytea,text,text,jsonb,text,integer,bigint)": {"ingest_writer", "loader"},
              "ingest.reject_contract(bytea,text,text,integer,bigint)": {"ingest_writer", "loader"},
              "ingest.digests()": {"ingest_writer", "loader", "warehouse_runner", "observer"},
-             "ingest.canonical_v1(jsonb,text[])": set()}
+             "ingest.canonical_v1(jsonb,text[])": set(),
+             "ingest.stamp_attempt()": set()}
 
 
 def test_table_grant_matrix_is_exactly_the_plan(db):

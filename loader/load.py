@@ -55,6 +55,11 @@ def load_source(conn, name, phase):
                  f["currency"], f["effective_at"], f["reversed_entry_id"], _content_hash(f)))
 
 
+def load_emissions(conn, emissions):
+    """Apply the given emissions in order; returns [(ref, outcome, reason, collided)]."""
+    return [(e["ref"], *apply_bytes(conn, scenarios.emission_bytes(e))) for e in emissions]
+
+
 def load(conn, name, phase=None):
     """Load one phase (default: every phase in order). Returns [(ref, outcome, reason, collided)]."""
     s = scenarios.load(name)

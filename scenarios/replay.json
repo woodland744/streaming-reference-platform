@@ -243,6 +243,10 @@
     "replay": {
       "from": "earliest",
       "to": "end_of_emissions"
+    },
+    "recovery": {
+      "kind": "full_replay",
+      "min_noop_reapplications": 9
     }
   }
 }

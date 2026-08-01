@@ -1,0 +1,385 @@
+"""Container-side steps of the M3 recovery runs (U8, KTD48), called by scripts/scenario.sh.
+
+  refs SCENARIO                           shell assignments for the fixture's recovery points
+  merge-manifests OUT IN...               one emission manifest from a run produced in segments
+  job-args SCENARIO [--fault on|off]      the job's settings from the scenario's effective config
+  wait-count DB N                         wait until N distinct Kafka coordinates have attempts
+  wait-checkpoint JOB                     wait for a checkpoint triggered after now; print its facts
+  wait-job JOB STATE                      wait until the job reaches STATE (e.g. FINISHED)
+  sample-metrics JOB SECONDS              print sink retries and source backpressure every 2 s (JSON lines)
+  replay-record DB TOPIC MANIFEST ID      record a full replay of the topic (R11); print its offsets
+  replay-verify DB ID JOB REPORT          the replay was all no-ops and moved no digest
+  check-generated DB SEED COUNT MANIFEST REPORT SAMPLES OUTAGE
+                                          outage run (R13): no event lost, loader digests equal,
+                                          sink retries and source backpressure seen during the outage
+
+recovery_checks() holds the per-scenario recovery assertions that stream_scenario.py check runs.
+"""
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+import psycopg
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
+
+from database import migrate  # noqa: E402
+from producer import scenarios  # noqa: E402
+from stream_scenario import attempted_coordinates, create_db, drop_db, observer  # noqa: E402
+
+REST = "http://flink-jobmanager:8081"
+DIGESTS = "SELECT ledger_digest, rejection_digest, state_digest FROM ingest.digests()"
+NOOPS = ("noop_retry", "noop_rejected")
+
+
+def rest(path):
+    with urllib.request.urlopen(REST + path, timeout=10) as r:
+        return json.loads(r.read())
+
+
+def refs(name):
+    """Prints `key=value` lines for scenario.sh: each recovery point's emission ref and its index
+    (the number of emissions before it), and the total. Refs are fixture identifiers ([a-z0-9-])."""
+    s = scenarios.load(name)
+    order = [e["ref"] for e in s["emissions"]]
+    rec = s["expected"].get("recovery", {})
+    print(f"total={len(order)}")
+    for key in ("checkpoint_before", "restart_before"):
+        if key in rec:
+            print(f"{key}={rec[key]}")
+            print(f"{key}_index={order.index(rec[key])}")
+
+
+def merge_manifests(out, paths):
+    manifests = [json.loads(Path(p).read_bytes()) for p in paths]
+    merged = {**manifests[0], "segments": len(manifests),
+              "emissions": [e for m in manifests for e in m["emissions"]],
+              "barriers": [b for m in manifests for b in m["barriers"]],
+              "final_emission_at": max(m["final_emission_at"] for m in manifests)}
+    Path(out).write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    print(f"merge-manifests: {len(merged['emissions'])} emissions from {len(paths)} segments")
+
+
+def job_args(name, fault):
+    cfg = scenarios.config(scenarios.load(name))
+    args = ["--window-size-ms", cfg["window_size_ms"], "--watermark-delay-ms", cfg["watermark_delay_ms"],
+            "--allowed-lateness-ms", cfg["allowed_lateness_ms"], "--idle-timeout-ms", cfg["idle_timeout_ms"],
+            "--checkpoint-interval-ms", cfg["checkpoint_interval_ms"]]
+    if fault == "on" and cfg.get("fault_halt_after_commits"):
+        args += ["--fault-halt-after-commits", cfg["fault_halt_after_commits"]]
+    print(" ".join(str(a) for a in args))
+
+
+def wait_count(db, want, timeout):
+    deadline, got = time.monotonic() + timeout, set()
+    with observer(db) as conn:
+        while time.monotonic() < deadline:
+            got = attempted_coordinates(conn)
+            if len(got) >= want:
+                print(f"wait-count: {len(got)} distinct coordinates (wanted {want})")
+                return 0
+            time.sleep(1)
+    print(f"wait-count: timed out with {len(got)}/{want}", file=sys.stderr)
+    return 1
+
+
+def wait_checkpoint(job, timeout):
+    """Waits for a checkpoint triggered after this call; prints its id and timestamps (ms) as JSON.
+    Output goes to stdout because the producer container's repo mount is read-only."""
+    since = int(time.time() * 1000)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        latest = (rest(f"/jobs/{job}/checkpoints").get("latest") or {}).get("completed")
+        if latest and latest["trigger_timestamp"] >= since:
+            facts = {"id": latest["id"], "trigger_timestamp_ms": latest["trigger_timestamp"],
+                     "latest_ack_timestamp_ms": latest["latest_ack_timestamp"], "waited_from_ms": since}
+            print(json.dumps(facts))
+            print(f"wait-checkpoint: checkpoint {latest['id']} completed", file=sys.stderr)
+            return 0
+        time.sleep(1)
+    print(f"wait-checkpoint: no checkpoint within {timeout} s", file=sys.stderr)
+    return 1
+
+
+def wait_job(job, state, timeout):
+    deadline, seen = time.monotonic() + timeout, None
+    while time.monotonic() < deadline:
+        seen = rest(f"/jobs/{job}")["state"]
+        if seen == state:
+            print(f"wait-job: {job} is {state}")
+            return 0
+        time.sleep(1)
+    print(f"wait-job: {job} is {seen}, not {state}, after {timeout} s", file=sys.stderr)
+    return 1
+
+
+def vertex_metric(job, vertex, suffix):
+    """Sum over subtasks of the vertex metric whose name ends with suffix (None when absent)."""
+    names = [m["id"] for m in rest(f"/jobs/{job}/vertices/{vertex}/metrics") if m["id"].endswith(suffix)]
+    if not names:
+        return None
+    return sum(float(v["value"]) for v in rest(f"/jobs/{job}/vertices/{vertex}/metrics?get=" + ",".join(names)))
+
+
+def sample_metrics(job, seconds):
+    """Samples the ledger sink's retry counter and the source's backpressure (U8 outage)."""
+    vertices = {v["name"]: v["id"] for v in rest(f"/jobs/{job}")["vertices"]}
+    source = next(i for n, i in vertices.items() if n.startswith("Source"))
+    sink = next(i for n, i in vertices.items() if "ledger-sink" in n)
+    deadline = time.monotonic() + seconds
+    f = sys.stdout
+    while time.monotonic() < deadline:
+        sample = {"at_ms": int(time.time() * 1000)}
+        try:
+            sample["ledger_retries"] = vertex_metric(job, sink, "ledgerRetries")
+            sample["source_back_pressured_ms_per_s"] = vertex_metric(job, source, "backPressuredTimeMsPerSecond")
+            sample["job_state"] = rest(f"/jobs/{job}")["state"]
+        except Exception as exc:  # the job may be restarting; the gap stays in the record
+            sample["error"] = f"{type(exc).__name__}: {exc}"
+        f.write(json.dumps(sample) + "\n")
+        f.flush()
+        time.sleep(2)
+    print("sample-metrics: done", file=sys.stderr)
+
+
+def manifest_offsets(manifest, partitions=3):
+    """Start (0) and stop (exclusive) offsets per partition covering an emission manifest."""
+    stop = {p: 0 for p in range(partitions)}
+    for e in manifest["emissions"]:
+        stop[e["partition"]] = max(stop[e["partition"]], e["offset"] + 1)
+    return {p: 0 for p in range(partitions)}, stop
+
+
+def replay_record(db, topic, manifest_path, replay_id):
+    """Records the replay (R11): range, contract version, input manifest and the digests the
+    ledger, rejections and state must still have afterwards."""
+    raw = Path(manifest_path).read_bytes()
+    start, stop = manifest_offsets(json.loads(raw))
+    with psycopg.connect(dbname=db, autocommit=True) as conn:
+        boundary = dict(zip(("ledger", "rejection", "state"), conn.execute(DIGESTS).fetchone()))
+        conn.execute(
+            "INSERT INTO ops.replay (replay_id, topic, start_offsets, stop_offsets, contract_version, input_manifest, "
+            "expected_boundary) VALUES (%s, %s, %s::jsonb, %s::jsonb, 1, %s, %s::jsonb)",
+            (replay_id, topic, json.dumps(start), json.dumps(stop), hashlib.sha256(raw).hexdigest(),
+             json.dumps(boundary)))
+
+    def spec(d):
+        return ",".join(f"{p}:{o}" for p, o in sorted(d.items()))
+
+    print(f"--start-offsets {spec(start)} --stop-offsets {spec(stop)}")
+
+
+def replay_verify(db, replay_id, job, report_path):
+    """Marks the replay complete only if it re-applied every record as a no-op and no digest moved."""
+    with psycopg.connect(dbname=db, autocommit=True) as conn:
+        boundary, stop = conn.execute("SELECT expected_boundary, stop_offsets FROM ops.replay WHERE replay_id = %s",
+                                      (replay_id,)).fetchone()
+        now = dict(zip(("ledger", "rejection", "state"), conn.execute(DIGESTS).fetchone()))
+        outcomes = dict(conn.execute("SELECT outcome, count(*) FROM ingest.ingest_attempt WHERE job_id = %s "
+                                     "GROUP BY outcome", (job,)).fetchall())
+        records = sum(stop.values())
+        failures = []
+        if now != boundary:
+            failures.append(f"digests moved: {boundary} -> {now}")
+        if set(outcomes) - set(NOOPS):
+            failures.append(f"replay attempts were not all no-ops: {outcomes}")
+        if sum(outcomes.values()) != records:
+            failures.append(f"replay made {sum(outcomes.values())} attempts for {records} records")
+        outcome = {"status": "failed" if failures else "passed", "failures": failures, "attempts": outcomes,
+                   "records": records, "digests": now, "replay_job": job}
+        conn.execute("UPDATE ops.replay SET completed_at = CASE WHEN %s THEN clock_timestamp() END, "
+                     "outcome = %s::jsonb WHERE replay_id = %s", (not failures, json.dumps(outcome), replay_id))
+    Path(report_path).write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(outcome, indent=2))
+    return 1 if failures else 0
+
+
+def recovery_checks(conn, s, facts, fault):
+    """The scenario's recovery assertions (U8, AE5): the failure landed where planned and every
+    event applied past the restored position was re-applied as a no-op."""
+    rec = s["expected"]["recovery"]
+    attempts = conn.execute("SELECT job_id, job_attempt, outcome, attempted_at FROM ingest.ingest_attempt "
+                            "WHERE source = 'stream'").fetchall()
+    faults = conn.execute("SELECT job_id, job_attempt, commits FROM ingest.fault_log").fetchall()
+    noops = [a for a in attempts if a[2] in NOOPS]
+    out = {"attempts": len(attempts), "noops": len(noops), "faults": [list(f) for f in faults]}
+    if rec["kind"] == "taskmanager_halt" and fault == "off":
+        # Negative control: without the fault nothing is re-applied, and the fault-on assertions
+        # must fail on this run, which proves they can fail.
+        assert not faults, f"fault log not empty: {faults}"
+        assert not noops, f"{len(noops)} no-op re-applications without a fault"
+        assert {a[1] for a in attempts} == {0}, "a task attempt other than 0 wrote without a fault"
+        try:
+            recovery_checks(conn, s, {**facts, "taskmanager_restarts": 1}, "on")
+        except AssertionError as exc:
+            out["fault_on_assertions_fail_as_expected"] = str(exc)
+        else:
+            raise AssertionError("the fault-on assertions passed on a run without a fault")
+        return out
+    if rec["kind"] == "full_replay":
+        replay = facts["replay"]
+        assert replay["status"] == "passed", f"replay failed: {replay['failures']}"
+        replayed = sum(replay["attempts"].values())
+        assert replayed >= rec["min_noop_reapplications"], f"only {replayed} replayed no-ops"
+        out.update({"replayed_noops": replayed, "replay_job": replay["replay_job"]})
+        return out
+    ack = facts["checkpoint"]["latest_ack_timestamp_ms"] / 1000
+    if rec["kind"] == "taskmanager_halt":
+        assert len(faults) == 1 and faults[0][1] == 0 and faults[0][2] == rec["halt_after_commits"], \
+            f"expected one halt after {rec['halt_after_commits']} commits on attempt 0, got {faults}"
+        assert facts.get("taskmanager_restarts", 0) >= 1, "the TaskManager container did not restart"
+        before = [a for a in attempts if a[1] == 0]
+        later = [a for a in attempts if a[1] and a[1] > 0]
+    else:  # jobmanager_restart: a resubmitted job, not a restarted task
+        first, second = facts["jobs"]
+        before = [a for a in attempts if a[0] == first]
+        later = [a for a in attempts if a[0] == second]
+    # Applied after the checkpoint was acknowledged, so certainly beyond the restored offsets.
+    exposed = [a for a in before if a[2] in ("applied", "ledger_only") and a[3].timestamp() > ack]
+    reapplied = [a for a in later if a[2] in NOOPS]
+    out.update({"applied_after_checkpoint": len(exposed), "reapplied_as_noops": len(reapplied),
+                "min_noop_reapplications": rec["min_noop_reapplications"]})
+    assert len(exposed) >= rec["min_noop_reapplications"], \
+        f"only {len(exposed)} events applied after checkpoint {facts['checkpoint']['id']}: the failure did not land as planned"
+    assert len(reapplied) >= len(exposed), f"{len(reapplied)} no-ops for {len(exposed)} events past the checkpoint"
+    return out
+
+
+def check_generated(db, seed, count, manifest_path, report_path, samples_path, outage_path):
+    """Outage run (R13): every generated event is in the ledger, the stream equals a loader run of
+    the same events, and the sink retried and the source was backpressured during the outage."""
+    from loader import load
+    from producer import generator
+
+    emissions = generator.generate(seed, count)
+    manifest = json.loads(Path(manifest_path).read_bytes())
+    outage = json.loads(Path(outage_path).read_bytes())
+    # Only samples from the stop request until 10 s after PostgreSQL was back count as "during".
+    samples = [x for x in (json.loads(line) for line in Path(samples_path).read_bytes().split(b"\n") if line.strip())
+               if outage["stop_requested_ms"] <= x["at_ms"] <= outage["started_ms"] + 10_000]
+    report = {"generated": {"seed": seed, "count": count}, "stream_db": db, "outage": outage, "checks": {}}
+    failures, digests = [], {}
+
+    def record(name, fn):
+        try:
+            report["checks"][name] = {"status": "passed", **(fn() or {})}
+        except Exception as exc:
+            report["checks"][name] = {"status": "failed", "detail": f"{type(exc).__name__}: {exc}"}
+            failures.append(name)
+
+    with psycopg.connect(dbname=db, autocommit=True) as conn:
+        def no_event_lost():
+            want = {e["event"]["event_id"] for e in emissions}
+            got = {r for (r,) in conn.execute("SELECT event_id FROM ingest.ledger").fetchall()}
+            assert got == want, f"missing {len(want - got)}, unexpected {len(got - want)}"
+            coords = attempted_coordinates(conn)
+            assert coords == {(e["partition"], e["offset"]) for e in manifest["emissions"]}, "coordinates differ"
+            digests["stream"] = conn.execute(DIGESTS).fetchone()
+            return {"ledger_rows": len(got), "distinct_coordinates": len(coords)}
+
+        def outage_seen():
+            retries = max((x.get("ledger_retries") or 0) for x in samples)
+            pressure = max((x.get("source_back_pressured_ms_per_s") or 0) for x in samples)
+            assert retries > 0, "the sink retry counter never rose during the outage"
+            assert pressure > 0, "the source never reported backpressure during the outage"
+            return {"max_ledger_retries": retries, "max_source_back_pressured_ms_per_s": pressure,
+                    "samples": len(samples), "sample_errors": sum("error" in x for x in samples)}
+
+        record("no_event_lost", no_event_lost)
+        record("retries_and_backpressure_during_outage", outage_seen)
+
+    loader_db = "srp_loader_" + uuid.uuid4().hex[:12]
+    loader_run = "loader-" + loader_db
+    create_db(loader_db, loader_run)
+    try:
+        def same():
+            with psycopg.connect(dbname=loader_db, user="loader", password=migrate.role_password("loader"),
+                                 autocommit=True) as lconn, psycopg.connect(dbname=loader_db, autocommit=True) as su:
+                load.load_emissions(lconn, emissions)
+                digests["loader"] = su.execute(DIGESTS).fetchone()
+            assert tuple(digests["loader"]) == tuple(digests.get("stream", ())), \
+                f"loader {digests['loader']} != stream {digests.get('stream')}"
+            return {"digests": dict(zip(("ledger", "rejection", "state"), digests["loader"]))}
+
+        record("loader_and_stream_digests_identical", same)
+    finally:
+        drop_db(loader_db, loader_run)
+    report["status"] = "failed" if failures else "passed"
+    Path(report_path).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    return 1 if failures else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("refs").add_argument("scenario", choices=scenarios.names())
+    p = sub.add_parser("merge-manifests")
+    p.add_argument("out")
+    p.add_argument("inputs", nargs="+")
+    p = sub.add_parser("job-args")
+    p.add_argument("scenario", choices=scenarios.names())
+    p.add_argument("--fault", choices=("on", "off"), default="on")
+    p = sub.add_parser("wait-count")
+    p.add_argument("db")
+    p.add_argument("n", type=int)
+    p.add_argument("--timeout", type=float, default=300)
+    p = sub.add_parser("wait-checkpoint")
+    p.add_argument("job")
+    p.add_argument("--timeout", type=float, default=180)
+    p = sub.add_parser("wait-job")
+    p.add_argument("job")
+    p.add_argument("state")
+    p.add_argument("--timeout", type=float, default=300)
+    p = sub.add_parser("sample-metrics")
+    p.add_argument("job")
+    p.add_argument("seconds", type=float)
+    p = sub.add_parser("replay-record")
+    for a in ("db", "topic", "manifest", "replay_id"):
+        p.add_argument(a)
+    p = sub.add_parser("replay-verify")
+    for a in ("db", "replay_id", "job", "report"):
+        p.add_argument(a)
+    p = sub.add_parser("check-generated")
+    p.add_argument("db")
+    p.add_argument("seed", type=int)
+    p.add_argument("count", type=int)
+    for a in ("manifest", "report", "samples", "outage"):
+        p.add_argument(a)
+    args = parser.parse_args(argv)
+    if args.command == "refs":
+        refs(args.scenario)
+        return 0
+    if args.command == "merge-manifests":
+        merge_manifests(args.out, args.inputs)
+        return 0
+    if args.command == "job-args":
+        job_args(args.scenario, args.fault)
+        return 0
+    if args.command == "wait-count":
+        return wait_count(args.db, args.n, args.timeout)
+    if args.command == "wait-checkpoint":
+        return wait_checkpoint(args.job, args.timeout)
+    if args.command == "wait-job":
+        return wait_job(args.job, args.state, args.timeout)
+    if args.command == "sample-metrics":
+        sample_metrics(args.job, args.seconds)
+        return 0
+    if args.command == "replay-record":
+        replay_record(args.db, args.topic, args.manifest, args.replay_id)
+        return 0
+    if args.command == "replay-verify":
+        return replay_verify(args.db, args.replay_id, args.job, args.report)
+    return check_generated(args.db, args.seed, args.count, args.manifest, args.report, args.samples, args.outage)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

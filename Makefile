@@ -14,7 +14,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
-	evidence-header ci lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
+	evidence-header ci lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -102,6 +102,15 @@ scenario: stop-extras up-core
 M2_SCENARIOS := duplicate reorder conflict tombstone uncancel contract-rejections late
 scenarios-m2:
 	for s in $(M2_SCENARIOS); do $(MAKE) scenario SCENARIO=$$s || exit 1; done
+
+# M3 recovery runs (KTD48): the TaskManager halt and its negative control (fault off), a
+# JobManager restart, a PostgreSQL outage and a full replay.
+scenarios-m3:
+	$(MAKE) scenario SCENARIO=crash
+	FAULT=off $(MAKE) scenario SCENARIO=crash
+	$(MAKE) scenario SCENARIO=jobmanager-restart
+	$(MAKE) scenario SCENARIO=db-outage
+	$(MAKE) scenario SCENARIO=replay
 
 dbt-build test-dashboard slo-run demo verify analytics-demo warehouse-run warehouse-backfill benchmark-query:
 	$(NOT_YET)

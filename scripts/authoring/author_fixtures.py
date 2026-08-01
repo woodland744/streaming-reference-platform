@@ -254,7 +254,43 @@ scenario("crash", "60 events (20 bookings, three revisions each). The sink halts
          ["AE5", "R12", "test matrix: commit before checkpoint/crash"],
          crash, accepted=[e["ref"] for e in crash], bookings=crash_rows,
          config={"base": "default", "overrides": {"checkpoint_interval_ms": 60000, "fault_halt_after_commits": 50}},
-         extra={"recovery": {"halt_after_commits": 50, "min_noop_reapplications": 10}})
+         extra={"recovery": {"kind": "taskmanager_halt", "halt_after_commits": 50,
+                             # 40 events, then wait for a completed checkpoint: the halt after commit
+                             # 50 lands between that checkpoint and the next (60 s later)
+                             "checkpoint_before": "v3-01", "min_noop_reapplications": 10}})
+
+# 8b jobmanager-restart ---------------------------------------------------------------------
+jm = []
+for v in (1, 2, 3):
+    for i in range(1, 11):
+        b = "JR%02d" % i
+        sec = (v - 1) * 10 + i - 1
+        t = "2026-07-03T08:00:%02d" % sec
+        if v == 1:
+            k, amount = "c", 1000 * i
+        elif v == 2:
+            k, amount = "u", 1000 * i + 50
+        else:
+            k, amount = ("x", 1000 * i + 50) if i % 2 == 0 else ("u", 1000 * i + 100)
+        jm.append(ev("v%d-%02d" % (v, i), "jr-%s-v%d" % (b, v), k, b, v, t, "2026-07-03T08:00:00", amount, partition=i % 3))
+jm_rows = [  # hand-typed: odd bookings end confirmed at 1000*i+100, even ones cancelled at 1000*i+50
+    row("JR01", 3, "confirmed", 1100, "EUR", "2026-07-03T08:00:00", "v3-01"),
+    row("JR02", 3, "cancelled", 2050, "EUR", "2026-07-03T08:00:00", "v3-02"),
+    row("JR03", 3, "confirmed", 3100, "EUR", "2026-07-03T08:00:00", "v3-03"),
+    row("JR04", 3, "cancelled", 4050, "EUR", "2026-07-03T08:00:00", "v3-04"),
+    row("JR05", 3, "confirmed", 5100, "EUR", "2026-07-03T08:00:00", "v3-05"),
+    row("JR06", 3, "cancelled", 6050, "EUR", "2026-07-03T08:00:00", "v3-06"),
+    row("JR07", 3, "confirmed", 7100, "EUR", "2026-07-03T08:00:00", "v3-07"),
+    row("JR08", 3, "cancelled", 8050, "EUR", "2026-07-03T08:00:00", "v3-08"),
+    row("JR09", 3, "confirmed", 9100, "EUR", "2026-07-03T08:00:00", "v3-09"),
+    row("JR10", 3, "cancelled", 10050, "EUR", "2026-07-03T08:00:00", "v3-10"),
+]
+scenario("jobmanager-restart", "30 events. After the first 10 a checkpoint completes and commits their offsets; the next 10 are applied; the JobManager restarts before the next checkpoint (60 s interval), and without HA the job is resubmitted and starts from the committed offsets, so the second 10 are re-read and re-applied as no-ops; the last 10 follow.",
+         ["R12", "KTD7", "test matrix: commit before checkpoint/crash"],
+         jm, accepted=[e["ref"] for e in jm], bookings=jm_rows,
+         config={"base": "default", "overrides": {"checkpoint_interval_ms": 60000}},
+         extra={"recovery": {"kind": "jobmanager_restart", "checkpoint_before": "v2-01", "restart_before": "v3-01",
+                             "min_noop_reapplications": 10}})
 
 # 9 replay ------------------------------------------------------------------------------
 r6 = ev("e6", "rp-e6", "c", "RP3", 1, "2026-07-02T10:00:00", "2026-07-02T10:00:00", 9000, partition=2)
@@ -274,7 +310,8 @@ scenario("replay", "A full replay of the retained range re-applies every event a
          bookings=[row("RP1", 3, "deleted", 7500, "EUR", "2026-07-02T09:00:00", "e8"),
                    row("RP2", 3, "confirmed", 8800, "EUR", "2026-07-02T09:30:00", "e5"),
                    row("RP3", 2, "cancelled", 9000, "EUR", "2026-07-02T10:00:00", "e7")],
-         extra={"replay": {"from": "earliest", "to": "end_of_emissions"}})
+         extra={"replay": {"from": "earliest", "to": "end_of_emissions"},
+                "recovery": {"kind": "full_replay", "min_noop_reapplications": 9}})
 
 
 # ---------------------------------------------------------------------------------- analytics

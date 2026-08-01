@@ -1447,7 +1447,9 @@
       }
     ],
     "recovery": {
+      "kind": "taskmanager_halt",
       "halt_after_commits": 50,
+      "checkpoint_before": "v3-01",
       "min_noop_reapplications": 10
     }
   }

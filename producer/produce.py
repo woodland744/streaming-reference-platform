@@ -7,6 +7,8 @@ barrier's provisional window row exists in PostgreSQL (KTD36). The emission mani
 each emission's partition, offset, SHA-256 and delivery time, and the final emission time.
 
 Usage: python -m producer.produce SCENARIO --topic TOPIC [--manifest PATH|-]
+       [--from-ref REF] [--to-ref REF]     only the emissions in [from, to) (KTD48 recovery steps)
+       python -m producer.produce --generated SEED COUNT --topic TOPIC [--from-index I] [--to-index J]
        [--bootstrap kafka:9092] [--dsn DSN] [--barrier-timeout 180]
 """
 
@@ -40,12 +42,25 @@ def wait_for_window(conninfo, window_start, timeout):
     raise TimeoutError(f"no provisional window row for {window_start} within {timeout} s")
 
 
-def produce(name, bootstrap, topic, conninfo=None, barrier_timeout=180.0):
-    s = scenarios.load(name)
-    topics.ensure_topic(bootstrap, topic, scenarios.config(s)["partitions"])
+def select(emissions, start=None, stop=None, key="ref"):
+    """The emissions from `start` up to, not including, `stop` (by ref or index)."""
+    refs = [e["ref"] for e in emissions]
+    i = 0 if start is None else (refs.index(start) if key == "ref" else int(start))
+    j = len(emissions) if stop is None else (refs.index(stop) if key == "ref" else int(stop))
+    return emissions[i:j]
+
+
+def produce(name, bootstrap, topic, conninfo=None, barrier_timeout=180.0, emissions=None, barriers=None,
+            partitions=None):
+    """Send a scenario's emissions, or the given ones, in order. Returns the manifest."""
+    s = scenarios.load(name) if emissions is None or barriers is None or partitions is None else None
+    emissions = s["emissions"] if emissions is None else emissions
+    barriers = s["barriers"] if barriers is None else barriers
+    partitions = scenarios.config(s)["partitions"] if partitions is None else partitions
+    topics.ensure_topic(bootstrap, topic, partitions)
     producer = Producer({"bootstrap.servers": bootstrap, "enable.idempotence": True, "acks": "all",
                          "linger.ms": 0})
-    barriers = {b["before"]: b for b in s["barriers"]}
+    barriers = {b["before"]: b for b in barriers}
     delivered, errors = {}, []
 
     def on_delivery(err, msg, ref):
@@ -55,7 +70,7 @@ def produce(name, bootstrap, topic, conninfo=None, barrier_timeout=180.0):
             delivered[ref] = {"partition": msg.partition(), "offset": msg.offset(), "delivered_at": now()}
 
     manifest = {"scenario": name, "topic": topic, "started_at": now(), "barriers": [], "emissions": []}
-    for e in s["emissions"]:
+    for e in emissions:
         if e["ref"] in barriers:
             producer.flush()
             started = now()
@@ -79,7 +94,12 @@ def produce(name, bootstrap, topic, conninfo=None, barrier_timeout=180.0):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("scenario", choices=scenarios.names())
+    parser.add_argument("scenario", nargs="?", choices=scenarios.names())
+    parser.add_argument("--generated", nargs=2, type=int, metavar=("SEED", "COUNT"))
+    parser.add_argument("--from-ref")
+    parser.add_argument("--to-ref")
+    parser.add_argument("--from-index")
+    parser.add_argument("--to-index")
     parser.add_argument("--topic", required=True)
     parser.add_argument("--manifest", default="-", help="file to write, or - for stdout (the default)")
     parser.add_argument("--bootstrap", default="kafka:9092")
@@ -87,7 +107,19 @@ def main(argv=None):
     parser.add_argument("--barrier-timeout", type=float, default=180.0)
     args = parser.parse_args(argv)
     conninfo = psycopg.conninfo.make_conninfo(args.dsn, user=OBSERVER, password=migrate.role_password(OBSERVER))
-    manifest = produce(args.scenario, args.bootstrap, args.topic, conninfo, args.barrier_timeout)
+    if args.generated:
+        from producer import generator
+
+        seed, count = args.generated
+        chosen = select(generator.generate(seed, count), args.from_index, args.to_index, key="index")
+        manifest = produce(f"generated-{seed}-{count}", args.bootstrap, args.topic, conninfo,
+                           args.barrier_timeout, emissions=chosen, barriers=[], partitions=3)
+    else:
+        if not args.scenario:
+            parser.error("a scenario or --generated is required")
+        chosen = select(scenarios.load(args.scenario)["emissions"], args.from_ref, args.to_ref)
+        manifest = produce(args.scenario, args.bootstrap, args.topic, conninfo, args.barrier_timeout,
+                           emissions=chosen, barriers=scenarios.load(args.scenario)["barriers"])
     text = json.dumps(manifest, indent=2) + "\n"
     if args.manifest == "-":
         sys.stdout.write(text)

@@ -20,6 +20,12 @@ public final class JobConfig implements Serializable {
   public final long allowedLatenessMs;
   public final long idleTimeoutMs;
   public final long checkpointIntervalMs;
+  /** Halt the TaskManager JVM after this many ledger commits on task attempt 0; 0 is off (KTD48). */
+  public final long faultHaltAfterCommits;
+  /** Replay mode: read [startOffsets, stopOffsets) per partition, ledger sink only (KTD48). */
+  public final String replayId;
+  public final String startOffsets;
+  public final String stopOffsets;
 
   private JobConfig(Map<String, String> a) {
     bootstrap = a.getOrDefault("bootstrap", "kafka:9092");
@@ -33,6 +39,26 @@ public final class JobConfig implements Serializable {
     allowedLatenessMs = Long.parseLong(a.getOrDefault("allowed-lateness-ms", "30000"));
     idleTimeoutMs = Long.parseLong(a.getOrDefault("idle-timeout-ms", "30000"));
     checkpointIntervalMs = Long.parseLong(a.getOrDefault("checkpoint-interval-ms", "10000"));
+    faultHaltAfterCommits = Long.parseLong(a.getOrDefault("fault-halt-after-commits", "0"));
+    replayId = a.get("replay-id");
+    startOffsets = a.get("start-offsets");
+    stopOffsets = a.get("stop-offsets");
+    if (replayId != null && (startOffsets == null || stopOffsets == null)) {
+      throw new IllegalArgumentException("--replay-id needs --start-offsets and --stop-offsets");
+    }
+  }
+
+  /** "0:12,1:7,2:0" as partition -> offset. */
+  public static Map<Integer, Long> offsets(String spec) {
+    Map<Integer, Long> out = new TreeMap<>();
+    for (String part : spec.split(",")) {
+      String[] kv = part.split(":");
+      if (kv.length != 2) {
+        throw new IllegalArgumentException("bad offsets " + spec);
+      }
+      out.put(Integer.parseInt(kv[0]), Long.parseLong(kv[1]));
+    }
+    return out;
   }
 
   private static String required(Map<String, String> a, String key) {
@@ -67,6 +93,10 @@ public final class JobConfig implements Serializable {
     out.put("allowed-lateness-ms", allowedLatenessMs);
     out.put("idle-timeout-ms", idleTimeoutMs);
     out.put("checkpoint-interval-ms", checkpointIntervalMs);
+    out.put("fault-halt-after-commits", faultHaltAfterCommits);
+    out.put("replay-id", replayId);
+    out.put("start-offsets", startOffsets);
+    out.put("stop-offsets", stopOffsets);
     return out;
   }
 }

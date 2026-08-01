@@ -190,3 +190,12 @@ def test_concurrent_applications_of_one_event_id_serialise_behind_its_lock(db):
     assert sorted(results.values()) == [("applied", None, None), ("rejected", "event_id_conflict", "e1")], results
     with db.connect() as su:
         assert su.execute("SELECT count(*) FROM ingest.ledger").fetchone() == (1,)
+
+
+def test_attempts_record_the_job_and_task_attempt_from_the_session(db):
+    with db.connect("ingest_writer") as sink, db.connect("loader") as loader, db.connect() as su:
+        sink.execute("SELECT set_config('srp.job_id', 'abc123', false), set_config('srp.job_attempt', '2', false)")
+        apply(sink, envelope("e1", "B", 1, event_type="booking_created"), source="stream")
+        apply(loader, envelope("e2", "B", 2))
+        rows = su.execute("SELECT identity, source, job_id, job_attempt FROM ingest.ingest_attempt ORDER BY attempt_id").fetchall()
+    assert rows == [("e1", "stream", "abc123", 2), ("e2", "loader", None, None)]

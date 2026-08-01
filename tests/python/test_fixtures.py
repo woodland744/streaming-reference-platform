@@ -32,7 +32,7 @@ def by_ref(scenario):
 
 
 def test_fixture_set_is_complete():
-    assert len(NAMES) == 15
+    assert len(NAMES) == 16
     assert len(ANALYTICS) == 6
     for kind in ("dimensions", "fees", "expected"):
         present = sorted(p.stem for p in (REPO / "booking-analytics/fixtures" / kind).glob("*.json"))
@@ -278,3 +278,19 @@ def test_malformed_raw_emissions_stay_inside_their_table_row():
         assert unescaped_pipes(line) == header_pipes
         assert "`" not in line.replace("\\`", "")
         assert all(ch == " " or unicodedata.category(ch)[0] not in "CZ" for ch in line)
+
+
+
+@pytest.mark.parametrize("name", [n for n in NAMES if "recovery" in scenarios.load(n)["expected"]])
+def test_recovery_declarations_name_emissions_in_order(name):
+    s = scenarios.load(name)
+    rec = s["expected"]["recovery"]
+    order = [e["ref"] for e in s["emissions"]]
+    assert rec["kind"] in ("taskmanager_halt", "jobmanager_restart", "full_replay")
+    assert 0 < rec["min_noop_reapplications"] <= len(order)
+    marks = [order.index(rec[k]) for k in ("checkpoint_before", "restart_before") if k in rec]
+    assert marks == sorted(marks) and all(m > 0 for m in marks)
+    if rec["kind"] == "taskmanager_halt":
+        # the halt must come after the checkpoint barrier and leave the minimum to re-apply
+        assert order.index(rec["checkpoint_before"]) + rec["min_noop_reapplications"] == rec["halt_after_commits"]
+        assert scenarios.config(s)["fault_halt_after_commits"] == rec["halt_after_commits"]
