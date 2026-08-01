@@ -1,6 +1,7 @@
 ---
 title: A per-service compose checker passes while the running stack breaks the budget and isolation rules
 date: 2026-10-12
+last_updated: 2026-10-12
 category: workflow-issues
 module: check_compose, docker_facts.sh and run_exclusive.sh
 problem_type: workflow_issue
@@ -30,11 +31,12 @@ The workspace rules are about what runs: the track's containers together stay ar
 
 Check the running containers, in total, against an allowlist, and prove each check can fail.
 
-1. **Collect every running container of the track, not just this project's** (`scripts/docker_facts.sh:45`, filter `label=jobs.team=dc`). Sum their CPU and memory limits and fail `over_budget_running` above 3.00 CPUs or 5120 MiB (`scripts/check_compose.py:263-265`).
-2. **Refuse to start a test container that would break the total.** `scripts/run_exclusive.sh` holds an `flock` for the whole command, refuses while another `dev` runs, and exits 4 when the running dc limits plus `dev`'s own would exceed the budget (`scripts/run_exclusive.sh:19-20`, `:47-56`). Every `make` target that starts a tools container goes through `stop-extras` and this wrapper. A wrapper that runs inside another holds the outer lock instead of taking its own (`RUN_EXCLUSIVE_HOLDER`, `scripts/run_exclusive.sh:23-29`).
-3. **Allowlist service keys.** Any key outside the set the stack uses fails `disallowed_key` (`scripts/check_compose.py:56`, `:128-138`). Namespace keys and the dangerous named keys get their own failure reasons. The same rules run against the live containers' `HostConfig`, so a container started from an older config or by hand is caught too. Named volumes with `device` or `o=bind` options and `file:` secrets and configs are treated as binds (`scripts/check_compose.py:120-125`).
-4. **Read the kernel's verdict on limits.** Collect `memory.events` (`max`, `oom`, `oom_kill`) per container and fail `memory_limit_hit` on any non-zero counter (`scripts/docker_facts.sh:75`, `scripts/check_compose.py:256-261`).
-5. **Require the negative controls, rendered through the real tool.** Nine overlays in `tests/infra/negative/` are rendered by `docker compose config`. Each must fail for the reason in its file name, and a missing one fails `negative_missing` (`scripts/check_compose.py:51`, `:269-276`).
+1. **Collect every running container of the track, not just this project's** (`scripts/docker_facts.sh`, filter `label=jobs.team=dc`). Sum their CPU and memory limits and fail `over_budget_running` above 3.00 CPUs or 5120 MiB (`check_containers` in `scripts/check_compose.py`).
+2. **Refuse to start a test container that would break the total.** `scripts/run_exclusive.sh` holds an `flock` for the whole command, refuses while another `dev` runs, and exits 4 when the running dc limits plus `dev`'s own would exceed the budget (`BUDGET_CPUS`, `BUDGET_MIB` and the budget verdict in `scripts/run_exclusive.sh`). Every `make` target that starts a tools container goes through `stop-extras` and this wrapper. A wrapper that runs inside another holds the outer lock instead of taking its own (`RUN_EXCLUSIVE_HOLDER`, plan KTD33).
+3. **Allowlist service keys.** Any key outside the set the stack uses fails `disallowed_key` (`ALLOWED_KEYS` and `check_service_isolation` in `scripts/check_compose.py`). Namespace keys and the dangerous named keys get their own failure reasons. The same rules run against the live containers' `HostConfig`, so a container started from an older config or by hand is caught too. Named volumes with `device` or `o=bind` options and `file:` secrets and configs are treated as binds (the volume, secret and config checks in `scripts/check_compose.py`).
+4. **Read the kernel's verdict on limits.** Collect `memory.events` (`max`, `oom`, `oom_kill`) per container and fail `memory_limit_hit` on any non-zero counter (`scripts/docker_facts.sh`; `check_containers` in `scripts/check_compose.py`).
+5. **Treat a restart as a failure of the counters.** A restarted container gets a new cgroup, so its `memory.events` start again at zero, and a JVM can die on its own metaspace or heap limit without any cgroup event at all. `check_compose` fails `container_restarted` for any project container with `RestartCount` above zero (`check_containers` in `scripts/check_compose.py`). This was added in M2, after a TaskManager restart hid a metaspace leak from a check that read only `memory.events` (`docs/solutions/runtime-errors/flink-shaded-job-jar-leaks-metaspace-per-job-cycle.md`).
+6. **Require the negative controls, rendered through the real tool.** Nine overlays in `tests/infra/negative/` are rendered by `docker compose config`. Each must fail for the reason in its file name, and a missing one fails `negative_missing` (`REQUIRED_NEGATIVES` and `check_negatives` in `scripts/check_compose.py`).
 
 ## Why This Matters
 

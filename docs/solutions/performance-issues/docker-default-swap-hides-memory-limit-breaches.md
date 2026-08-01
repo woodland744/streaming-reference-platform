@@ -45,7 +45,7 @@ The track budget (about 3 CPUs and 5 GB) is enforced through each service's `mem
      memswap_limit: 384m
    ```
 
-2. Enforce the rule in the checker for both the rendered config and the running containers. `scripts/check_compose.py:112-113` fails `swap_not_capped` when `memswap_limit` differs from `mem_limit` in `docker compose config`. `scripts/check_compose.py:170` fails it when a live container's `MemorySwap` differs from its `Memory`, which catches containers started from an older config. `tests/infra/test_check_compose.py:137-138` and `test_container_with_uncapped_swap_fails` (line 170) show the rule can fail.
+2. Enforce the rule in the checker for both the rendered config and the running containers. In `scripts/check_compose.py`, `check_config` fails `swap_not_capped` when `memswap_limit` differs from `mem_limit` in `docker compose config`, and `check_containers` fails it when a live container's `MemorySwap` differs from its `Memory`, which catches containers started from an older config. The `swap_not_capped` cases and `test_container_with_uncapped_swap_fails` in `tests/infra/test_check_compose.py` show the rule can fail, and `swap_not_capped` is one of the required rendered negative controls.
 
 3. Size from the cgroup, not from `docker stats`. Grafana 13.2.3 needs more than 256m at idle even with the unused plugin backends disabled; 384m measured 149.2 MiB at idle with zero `max` events (`docs/evidence/m0.md`, idle stack table).
 
@@ -57,7 +57,7 @@ With cgroup v2, `memory.max` caps RAM and `memory.swap.max` caps swap separately
 
 - Every compose service in this workspace that sets `mem_limit` should also set `memswap_limit` to the same value. As of 2026-10-12, JH's `workflow-management-app` caps swap on every service and checks it, and so does KW's `llm-evaluation-platform`; KW's `agentic-code-reviewer` and CH's `cloud-developer-platform` set `mem_limit` without `memswap_limit`.
 - A budget check should read the effective limits from `docker inspect` (`Memory` and `MemorySwap`) and fail when they differ, not only check that `mem_limit` is set.
-- Memory evidence should come from the cgroup (`memory.current`, plus `memory.events` `max`, `oom` and `oom_kill`), not from `docker stats`. `scripts/docker_facts.sh:75` collects those counters per container and `check_compose` fails `memory_limit_hit` when any is above zero (`scripts/check_compose.py:258-261`). A hand read that is not saved is not evidence: the first figures for this breach had to be withdrawn.
+- Memory evidence should come from the cgroup (`memory.current`, plus `memory.events` `max`, `oom` and `oom_kill`), not from `docker stats`. `scripts/docker_facts.sh` collects those counters per container and `check_compose` fails `memory_limit_hit` when any is above zero (`check_containers` in `scripts/check_compose.py`). A hand read that is not saved is not evidence: the first figures for this breach had to be withdrawn.
 - Size services at the current version's measured idle footprint plus load headroom, and take any increase from another service so the track total stays fixed.
 
 ## Related Issues
