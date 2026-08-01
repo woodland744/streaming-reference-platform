@@ -33,7 +33,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from database import migrate  # noqa: E402
 from producer import scenarios  # noqa: E402
-from stream_scenario import attempted_coordinates, create_db, drop_db, observer  # noqa: E402
+from stream_scenario import Report, attempted_coordinates, create_db, drop_db, observer  # noqa: E402
 
 REST = "http://flink-jobmanager:8081"
 DIGESTS = "SELECT ledger_digest, rejection_digest, state_digest FROM ingest.digests()"
@@ -135,7 +135,6 @@ def sample_metrics(job, seconds):
     source = next(i for n, i in vertices.items() if n.startswith("Source"))
     sink = next(i for n, i in vertices.items() if "ledger-sink" in n)
     deadline = time.monotonic() + seconds
-    f = sys.stdout
     while time.monotonic() < deadline:
         sample = {"at_ms": int(time.time() * 1000)}
         try:
@@ -144,8 +143,7 @@ def sample_metrics(job, seconds):
             sample["job_state"] = rest(f"/jobs/{job}")["state"]
         except Exception as exc:  # the job may be restarting; the gap stays in the record
             sample["error"] = f"{type(exc).__name__}: {exc}"
-        f.write(json.dumps(sample) + "\n")
-        f.flush()
+        print(json.dumps(sample), flush=True)
         time.sleep(2)
     print("sample-metrics: done", file=sys.stderr)
 
@@ -265,15 +263,9 @@ def check_generated(db, seed, count, manifest_path, report_path, samples_path, o
     # Only samples from the stop request until 10 s after PostgreSQL was back count as "during".
     samples = [x for x in (json.loads(line) for line in Path(samples_path).read_bytes().split(b"\n") if line.strip())
                if outage["stop_requested_ms"] <= x["at_ms"] <= outage["started_ms"] + 10_000]
-    report = {"generated": {"seed": seed, "count": count}, "stream_db": db, "outage": outage, "checks": {}}
-    failures, digests = [], {}
-
-    def record(name, fn):
-        try:
-            report["checks"][name] = {"status": "passed", **(fn() or {})}
-        except Exception as exc:
-            report["checks"][name] = {"status": "failed", "detail": f"{type(exc).__name__}: {exc}"}
-            failures.append(name)
+    report = Report(generated={"seed": seed, "count": count}, stream_db=db, outage=outage)
+    record = report.record
+    digests = {}
 
     with psycopg.connect(dbname=db, autocommit=True) as conn:
         def no_event_lost():
@@ -312,10 +304,7 @@ def check_generated(db, seed, count, manifest_path, report_path, samples_path, o
         record("loader_and_stream_digests_identical", same)
     finally:
         drop_db(loader_db, loader_run)
-    report["status"] = "failed" if failures else "passed"
-    Path(report_path).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, indent=2))
-    return 1 if failures else 0
+    return report.write(report_path)
 
 
 def main(argv=None):

@@ -111,6 +111,13 @@ produce() {  # produce MANIFEST ARGS...
     > "$out/$manifest" 2>> "$out/produce.log"
 }
 steps() { producer python scripts/recovery_steps.py "$@"; }
+# Produce the emissions before REF, wait until all are applied, then for a checkpoint triggered
+# after them; its facts go to checkpoint.json (the crash and JobManager runs).
+produce_until_checkpoint() {  # REF INDEX
+  produce manifest-1.json "$scenario" --to-ref "$1"
+  steps wait-count "$db" "$2" > "$out/wait-1.log" 2>&1
+  steps wait-checkpoint "$job" > "$out/checkpoint.json" 2> "$out/wait-checkpoint.log"
+}
 
 echo "scenario $label: database $db, topic $topic"
 dev python scripts/stream_scenario.py create-db "$db" "$run" > "$out/create-db.log" 2>&1
@@ -138,9 +145,7 @@ case "$kind" in
     # 40 events, then a completed checkpoint; the rest makes the sink halt the TaskManager after
     # commit 50 (fault on), between that checkpoint and the next. restart: on-failure brings it back.
     tm_before=$(restarts flink-taskmanager)
-    produce manifest-1.json "$scenario" --to-ref "$checkpoint_before"
-    steps wait-count "$db" "$checkpoint_before_index" > "$out/wait-1.log" 2>&1
-    steps wait-checkpoint "$job" > "$out/checkpoint.json" 2> "$out/wait-checkpoint.log"
+    produce_until_checkpoint "$checkpoint_before" "$checkpoint_before_index"
     produce manifest-2.json "$scenario" --from-ref "$checkpoint_before"
     steps wait-count "$db" "$total" > "$out/wait-2.log" 2>&1
     tm_after=$(restarts flink-taskmanager)
@@ -160,9 +165,7 @@ case "$kind" in
     # Checkpoint after the first segment, apply the second, restart the JobManager before the next
     # checkpoint; without HA the job is gone and is resubmitted from the committed offsets (KTD7).
     first=$job
-    produce manifest-1.json "$scenario" --to-ref "$checkpoint_before"
-    steps wait-count "$db" "$checkpoint_before_index" > "$out/wait-1.log" 2>&1
-    steps wait-checkpoint "$job" > "$out/checkpoint.json" 2> "$out/wait-checkpoint.log"
+    produce_until_checkpoint "$checkpoint_before" "$checkpoint_before_index"
     produce manifest-2.json "$scenario" --from-ref "$checkpoint_before" --to-ref "$restart_before"
     steps wait-count "$db" "$restart_before_index" > "$out/wait-2.log" 2>&1
     tm_before=$(restarts flink-taskmanager)

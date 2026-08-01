@@ -35,6 +35,28 @@ DB_PREFIXES = ("srp_stream_", "srp_loader_")
 TOPIC_PREFIX = "booking-"
 
 
+class Report:
+    """Checks recorded by name: a failing check is recorded with its error, never lost, and the
+    report is written whatever the outcome (KTD46)."""
+
+    def __init__(self, **header):
+        self.data = {**header, "checks": {}}
+        self.failures = []
+
+    def record(self, name, fn):
+        try:
+            self.data["checks"][name] = {"status": "passed", **(fn() or {})}
+        except Exception as exc:  # an assertion or any error
+            self.data["checks"][name] = {"status": "failed", "detail": f"{type(exc).__name__}: {exc}"}
+            self.failures.append(name)
+
+    def write(self, path):
+        self.data["status"] = "failed" if self.failures else "passed"
+        Path(path).write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(self.data, indent=2))
+        return 1 if self.failures else 0
+
+
 def admin():
     return psycopg.connect(dbname="postgres", autocommit=True)
 
@@ -133,16 +155,9 @@ def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
     cfg = scenarios.config(s)
     refs = {e["ref"]: e for e in s["emissions"]}
     manifest = json.loads(Path(manifest_path).read_bytes())
-    report = {"scenario": name, "stream_db": db, "checks": {}}
-    failures = []
+    report = Report(scenario=name, stream_db=db)
+    record = report.record
     digests = {}
-
-    def record(check_name, fn):
-        try:
-            report["checks"][check_name] = {"status": "passed", **(fn() or {})}
-        except Exception as exc:  # an assertion or any error: recorded, never lost
-            report["checks"][check_name] = {"status": "failed", "detail": f"{type(exc).__name__}: {exc}"}
-            failures.append(check_name)
 
     with psycopg.connect(dbname=db, autocommit=True) as conn:
         def oracle():
@@ -188,7 +203,7 @@ def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
             from recovery_steps import recovery_checks
 
             facts = json.loads(Path(recovery_path).read_bytes())
-            report["recovery_facts"] = facts
+            report.data["recovery_facts"] = facts
             record("recovery", lambda: recovery_checks(conn, s, facts, fault))
 
     loader_db = "srp_loader_" + uuid.uuid4().hex[:12]
@@ -209,10 +224,7 @@ def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
     finally:
         drop_db(loader_db, loader_run)
 
-    report["status"] = "failed" if failures else "passed"
-    Path(report_path).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, indent=2))
-    return 1 if failures else 0
+    return report.write(report_path)
 
 
 def main(argv=None):
