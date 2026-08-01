@@ -1,6 +1,10 @@
 """Generate contracts/vectors/schema-cases.json: a base envelope with one hand-chosen change
 per case and the outcome both validators must reach. ASCII-only (see README.md here).
-Usage: python scripts/fixtures-gen/schema_cases.py REPO_ROOT
+Usage: python scripts/authoring/author_cases.py REPO_ROOT
+
+Rule for every helper here: it computes no rule of the system under test, and it imports only
+the Python standard library, never producer/, flink/, rfc8785 or jsonschema
+(tests/python/test_fixture_generators.py enforces both the imports and byte equality).
 """
 import base64, json, sys
 

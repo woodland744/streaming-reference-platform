@@ -1,10 +1,14 @@
 """Generate contracts/vectors/canonical-hash.json from hand-typed inputs and hand-typed
 expected canonical strings. It hashes the expected strings only; it never runs a
-canonicaliser or validator. Usage: python scripts/fixtures-gen/canonical_vectors.py REPO_ROOT
+canonicaliser or validator. Usage: python scripts/authoring/author_vectors.py REPO_ROOT
 
 This file stays ASCII-only: every non-ASCII expected character is built with chr(), and every
 JSON escape in an input is built from BS + "u" + hex, so no editor or tool can silently turn
 an escape into the character it names (see README.md in this directory).
+
+Rule for every helper here: it computes no rule of the system under test, and it imports only
+the Python standard library, never producer/, flink/, rfc8785 or jsonschema
+(tests/python/test_fixture_generators.py enforces both the imports and byte equality).
 """
 import base64
 import hashlib

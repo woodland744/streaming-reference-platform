@@ -2,7 +2,11 @@
 event tuples and writes the hand-typed expectations as given. No rule of the system under
 test is computed here: every expected booking row, rejection, late identity, mart row and
 metric below was worked out by hand from the requirement rules and typed in.
-ASCII-only (see README.md here). Usage: python scripts/fixtures-gen/scenarios.py REPO_ROOT
+ASCII-only (see README.md here). Usage: python scripts/authoring/author_fixtures.py REPO_ROOT
+
+Rule for every helper here: it computes no rule of the system under test, and it imports only
+the Python standard library, never producer/, flink/, rfc8785 or jsonschema
+(tests/python/test_fixture_generators.py enforces both the imports and byte equality).
 """
 import json, os, sys
 from datetime import datetime, timedelta
