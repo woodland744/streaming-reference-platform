@@ -38,6 +38,9 @@ dirty=false
   printf '"compose_version": %s}\n' "$(json_str "$(docker compose version --short)")"
 } > "$out/host.json"
 
+# The container identity baseline recorded by make up / make up-core (KTD45).
+[ -f "$repo/docs/evidence/raw/.stack-baseline" ] && cp "$repo/docs/evidence/raw/.stack-baseline" "$out/baseline.txt"
+
 images=$(compose --profile '*' config --images | sort -u)
 # shellcheck disable=SC2086
 docker image inspect $images > "$out/images.json"

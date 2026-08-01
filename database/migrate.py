@@ -1,8 +1,10 @@
 """Apply database/migrations/*.sql in order, each in one transaction (KTD8).
 
 Every applied file is recorded with its SHA-256 in public.schema_migrations; a file whose
-content changed after it was applied stops the run. Login passwords for the KTD8 roles are
-set afterwards from SRP_<ROLE>_PASSWORD, defaulting to the local-only "<role>-local" (KTD21).
+content changed after it was applied stops the run. A session advisory lock lets only one
+migrator work on a database at a time. Afterwards PUBLIC loses TEMPORARY on the database
+(KTD44), and a KTD8 login role that has no password yet gets SRP_<ROLE>_PASSWORD, defaulting to
+the local-only "<role>-local" (KTD21); an existing password is never reset.
 Runs as the database superuser: python database/migrate.py [--dsn DSN]   (default: PG* env).
 """
 
@@ -17,6 +19,7 @@ from psycopg import sql
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 LOGIN_ROLES = ("ingest_writer", "loader", "warehouse_runner", "dashboard_reader", "observer")
+LOCK_KEY = 7_311_001  # pg_advisory_lock key for "migrating this database"
 
 
 class ChecksumMismatch(RuntimeError):
@@ -30,6 +33,7 @@ def role_password(role):
 def migrate(conninfo=""):
     applied_now = []
     with psycopg.connect(conninfo, autocommit=True) as conn:
+        conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
         conn.execute("""CREATE TABLE IF NOT EXISTS public.schema_migrations (
                           filename text PRIMARY KEY, sha256 text NOT NULL,
                           applied_at timestamptz NOT NULL DEFAULT clock_timestamp())""")
@@ -47,9 +51,14 @@ def migrate(conninfo=""):
                 conn.execute("INSERT INTO public.schema_migrations (filename, sha256) VALUES (%s, %s)",
                              (path.name, digest))
             applied_now.append(path.name)
-        for role in LOGIN_ROLES:
+        database = conn.execute("SELECT current_database()").fetchone()[0]
+        conn.execute(sql.SQL("REVOKE TEMPORARY ON DATABASE {} FROM PUBLIC").format(sql.Identifier(database)))
+        without = {r for (r,) in conn.execute(
+            "SELECT rolname FROM pg_authid WHERE rolname = ANY(%s) AND rolpassword IS NULL", (list(LOGIN_ROLES),))}
+        for role in sorted(without):
             conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role),
                                                                    sql.Literal(role_password(role))))
+        conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
     return applied_now
 
 

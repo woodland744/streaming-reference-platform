@@ -68,6 +68,8 @@ def container(service, n=1, project="dc-streaming-reference-platform", repo="str
             "CgroupParent": "",
         },
         "Mounts": [],
+        "State": {"StartedAt": "2026-10-12T07:00:00.000000000Z"},
+        "RestartCount": 0,
     }
 
 
@@ -91,13 +93,16 @@ def running(services):
 REQUIRED = object()  # write the full set of negative controls
 
 
-def write_facts(tmp_path, config, containers=(), procs=(), negatives=REQUIRED):
+def write_facts(tmp_path, config, containers=(), procs=(), negatives=REQUIRED, baseline=None):
     facts = tmp_path / "facts"
     facts.mkdir()
     (facts / "compose.json").write_text(json.dumps(config), "utf-8")
     (facts / "host.json").write_text(json.dumps(HOST), "utf-8")
     (facts / "containers.json").write_text(json.dumps(list(containers)), "utf-8")
     (facts / "processes.jsonl").write_text("".join(json.dumps(p) + "\n" for p in procs), "utf-8")
+    if baseline is not None:
+        (facts / "baseline.txt").write_text("".join(f"{s} {i} {t} {r}\n" for s, (i, t, r) in baseline.items()),
+                                            "utf-8")
     if negatives is REQUIRED:
         negatives = no_negatives()
     if negatives is not None:
@@ -436,3 +441,30 @@ def test_negative_control_failing_for_another_reason_fails_the_check(tmp_path):
     result = run(write_facts(tmp_path, VALID, negatives=negatives))
     assert result.returncode == 1
     assert "negative privileged: NOT rejected" in result.stdout
+
+
+def baseline_of(containers):
+    return {c["Config"]["Labels"]["com.docker.compose.service"]:
+            (c["Id"], c["State"]["StartedAt"], c["RestartCount"]) for c in containers}
+
+
+def test_containers_matching_the_baseline_pass_including_an_accepted_restart(tmp_path):
+    containers, procs = running(CORE)
+    containers[3]["RestartCount"] = 1  # a crash scenario restarted it and accepted the new identity
+    result = run(write_facts(tmp_path, VALID, containers, procs, baseline=baseline_of(containers)))
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: c.update(Id="recreated-id"),
+    lambda c: c["State"].update(StartedAt="2026-10-12T08:00:00.000000000Z"),
+    lambda c: c.update(RestartCount=1),
+], ids=["recreated", "restarted-by-hand", "restart-policy"])
+def test_a_container_changed_since_make_up_fails(tmp_path, change):
+    containers, procs = running(CORE)
+    baseline = baseline_of(containers)
+    change(containers[3])
+    procs = [process_entry(c) for c in containers]
+    result = run(write_facts(tmp_path, VALID, containers, procs, baseline=baseline))
+    assert result.returncode == 1
+    assert "FAIL container_replaced: dc-streaming-reference-platform-flink-taskmanager-1" in result.stdout

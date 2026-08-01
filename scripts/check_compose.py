@@ -6,6 +6,7 @@ Reads a facts directory written on the host by scripts/docker_facts.sh:
   containers.json   `docker inspect` of every running jobs.team=dc container ([] when none)
   processes.jsonl   per container: memory.events and the uid and RSS of every process
   negative/*.json   rendered negative controls, each named after the reason it must fail with
+  baseline.txt      container identities recorded by make up (optional; KTD45)
 
 Prints one `FAIL <reason>: <detail>` line per violation and exits 1 if any rule fails or
 any required negative control is missing or not rejected for its reason.
@@ -227,7 +228,20 @@ def check_container_isolation(fail, name, hc, mounts, repo_root):
             check_host_path(fail, f"container {name}", mount.get("Source"), mount.get("Destination"), repo_root)
 
 
-def check_containers(config, host, containers, processes):
+def read_baseline(facts):
+    """{service: (id, started_at, restart_count)} from baseline.txt, or None without one."""
+    path = facts / "baseline.txt"
+    if not path.exists():
+        return None
+    baseline = {}
+    for line in path.read_bytes().split(b"\n"):
+        if line.strip():
+            service, cid, started, restarts = line.decode("utf-8").split()
+            baseline[service] = (cid, started, int(restarts))
+    return baseline
+
+
+def check_containers(config, host, containers, processes, baseline=None):
     """Our containers against their compose service; every dc container against the budget."""
     violations = []
 
@@ -260,9 +274,14 @@ def check_containers(config, host, containers, processes):
             fail("container_limit_mismatch",
                  f"{name} runs with {cpus} CPUs / {mem} bytes, compose says "
                  f"{svc.get('cpus')} / {svc.get('mem_limit')}")
-        if c.get("RestartCount"):
-            # A restart replaces the container's cgroup, so its memory.events start again from
-            # zero: limit hits before the restart would go unseen (KTD42).
+        identity = (c["Id"], (c.get("State") or {}).get("StartedAt"), c.get("RestartCount") or 0)
+        if baseline is not None and service in baseline:
+            # A restart or recreation replaces the container's cgroup, so its memory.events start
+            # again from zero; only make up and accepted scenario restarts may change it (KTD45).
+            if identity != baseline[service]:
+                fail("container_replaced", f"{name} is {identity}, but make up recorded {baseline[service]}; "
+                                           "memory.events may have been reset")
+        elif c.get("RestartCount"):
             fail("container_restarted", f"{name} restarted {c['RestartCount']} time(s); memory.events were reset")
         if hc.get("MemorySwap") != mem:
             fail("swap_not_capped", f"{name} swap limit {hc.get('MemorySwap')} != memory limit {mem}")
@@ -323,12 +342,13 @@ def main(argv=None):
         config = read_json(args.facts / "compose.json")
         containers = read_json(args.facts / "containers.json")
         processes = read_processes(args.facts)
+        baseline = read_baseline(args.facts)
     except (OSError, ValueError, KeyError) as exc:
         print(f"ERROR reading facts: {exc}", file=sys.stderr)
         return 2
 
     violations, totals = check_config(config, host, args.repo)
-    running, ours, (cpus, mib) = check_containers(config, host, containers, processes)
+    running, ours, (cpus, mib) = check_containers(config, host, containers, processes, baseline)
     violations += running
     for combo, (combo_cpus, combo_mib) in totals.items():
         print(f"{combo}: {combo_cpus:.2f} CPUs, {combo_mib:.0f} MiB")

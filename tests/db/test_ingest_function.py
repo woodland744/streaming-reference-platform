@@ -1,7 +1,13 @@
 """ingest.apply_event and ingest.reject_contract (U5): the plan's ingestion decision."""
 
+import json
 import threading
 import time
+
+import psycopg
+import pytest
+
+from producer import contract
 
 from ingest_helpers import apply, counts, envelope, state
 
@@ -125,3 +131,62 @@ def test_concurrent_revisions_of_one_booking_serialise_and_the_greater_wins(db):
     with db.connect() as su:
         assert su.execute("SELECT booking_version, amount_minor FROM ingest.booking_current").fetchone() == (3, 3000)
         assert su.execute("SELECT count(*) FROM ingest.ledger").fetchone() == (3,)
+
+
+def test_hashes_that_do_not_belong_to_the_event_are_refused(db):
+    raw = envelope("e1", "B", 1, event_type="booking_created")
+    outcome = contract.validate(raw)
+    with db.connect("loader") as conn, db.connect() as su:
+        for envelope_hash, business_hash in (("0" * 64, outcome.business_hash), (outcome.envelope_hash, "0" * 64)):
+            with pytest.raises(psycopg.errors.DataException, match="hash does not match"):
+                conn.execute("SELECT * FROM ingest.apply_event(%s, %s, %s, %s::jsonb, 'loader')",
+                             (raw, envelope_hash, business_hash, json.dumps(outcome.event)))
+        assert counts(su) == (0, 0, 0, 0)
+
+
+def test_event_id_reused_on_another_booking_is_rejected(db):
+    with db.connect("loader") as conn, db.connect() as su:
+        apply(conn, envelope("e1", "B", 1, event_type="booking_created"))
+        assert apply(conn, envelope("e1", "OTHER", 1, event_type="booking_created")) == \
+            ("rejected", "event_id_conflict", "e1")
+        assert state(su, "OTHER") is None
+        assert state(su, "B") == (1, "confirmed", 1000, "e1")
+
+
+def test_concurrent_applications_of_one_event_id_serialise_behind_its_lock(db):
+    """A holder takes the event_id's advisory lock; two different payloads for that event_id
+    (on different bookings) must both wait, then exactly one is accepted and the other is an
+    event_id_conflict against it."""
+    results, errors = {}, []
+
+    def worker(ref, raw):
+        try:
+            with db.connect("loader") as c:
+                results[ref] = apply(c, raw)
+        except Exception as exc:
+            errors.append((ref, exc))
+
+    with db.connect(autocommit=False) as holder:
+        holder.execute("SELECT pg_advisory_xact_lock(hashtextextended('srp.event:' || 'e1', 0))")
+        threads = [threading.Thread(target=worker, args=("b1", envelope("e1", "B1", 1, event_type="booking_created"))),
+                   threading.Thread(target=worker, args=("b2", envelope("e1", "B2", 1, event_type="booking_created")))]
+        for t in threads:
+            t.start()
+        with db.connect() as watcher:
+            deadline, waiting = time.monotonic() + 10, 0
+            while time.monotonic() < deadline:
+                waiting = watcher.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").fetchone()[0]
+                if waiting == 2:
+                    break
+                time.sleep(0.05)
+        assert waiting == 2, f"expected both appliers to wait on the holder, saw {waiting}; results {results}"
+        assert results == {}
+        holder.rollback()
+    for t in threads:
+        t.join(10)
+    assert not errors, errors
+    assert sorted(results.values()) == [("applied", None, None), ("rejected", "event_id_conflict", "e1")], results
+    with db.connect() as su:
+        assert su.execute("SELECT count(*) FROM ingest.ledger").fetchone() == (1,)

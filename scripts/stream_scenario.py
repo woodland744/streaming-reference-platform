@@ -1,13 +1,15 @@
-"""Container-side steps of a stream scenario run (KTD13, KTD40), called by scripts/scenario.sh.
+"""Container-side steps of a stream scenario run (KTD13, KTD40, KTD46), called by scripts/scenario.sh.
 
-  create-db NAME              create and migrate a database (dev, superuser)
-  drop-db NAME                drop a database this run created (dev, superuser)
-  ensure-topic TOPIC          create the scenario topic (producer)
-  delete-topic TOPIC          delete a topic this run created (producer)
-  wait DB SCENARIO            wait until every emission has an attempt row and every declared
-                              late event is in the late route (producer, observer role)
-  check DB SCENARIO REPORT    compare DB with the oracle and with a fresh loader run of the same
-                              scenario; write a JSON report; exit 1 on any difference (dev)
+  create-db NAME RUN          create and migrate a database and mark it with the run id (dev)
+  drop-db NAME RUN            drop a database only if it carries this run's marker (dev)
+  ensure-topic TOPIC          create the scenario topic; refuses one that already exists (producer)
+  delete-topic TOPIC RUN      delete a topic whose name carries this run id (producer)
+  wait DB SCENARIO            wait until every emission's Kafka coordinates have an attempt and every
+                              declared late event is in the late route (producer, observer role)
+  check DB SCENARIO MANIFEST REPORT
+                              compare DB with the oracle and with a fresh loader run of the same
+                              scenario; write a JSON report whatever the outcome; exit 1 on any
+                              difference (dev)
 """
 
 import argparse
@@ -24,28 +26,63 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from database import migrate  # noqa: E402
-from producer import contract, scenarios, topics  # noqa: E402
+from producer import scenarios, topics  # noqa: E402
 
-RUN_PREFIXES = ("srp_stream_", "srp_loader_")
+DB_PREFIXES = ("srp_stream_", "srp_loader_")
+TOPIC_PREFIX = "booking-"
 
 
 def admin():
     return psycopg.connect(dbname="postgres", autocommit=True)
 
 
-def create_db(name):
-    if not name.startswith(RUN_PREFIXES):
-        raise SystemExit(f"refusing to create {name}: not a scenario database name")
+def guard_db(name):
+    if not name.startswith(DB_PREFIXES):
+        raise SystemExit(f"refusing {name}: not a scenario database name")
+
+
+def create_db(name, run):
+    guard_db(name)
     with admin() as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     migrate.migrate(f"dbname={name}")
+    with psycopg.connect(dbname=name, autocommit=True) as conn:
+        conn.execute("CREATE TABLE public.srp_scenario_run (run text PRIMARY KEY)")
+        conn.execute("INSERT INTO public.srp_scenario_run VALUES (%s)", (run,))
 
 
-def drop_db(name):
-    if not name.startswith(RUN_PREFIXES):
-        raise SystemExit(f"refusing to drop {name}: not a scenario database name")
+def drop_db(name, run):
+    """Drops the database only when it carries this run's marker (delete only what you created)."""
+    guard_db(name)
     with admin() as conn:
-        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+            print(f"drop-db: {name} does not exist")
+            return
+    with psycopg.connect(dbname=name, autocommit=True) as conn:
+        try:
+            marked = conn.execute("SELECT 1 FROM public.srp_scenario_run WHERE run = %s", (run,)).fetchone()
+        except psycopg.errors.UndefinedTable:
+            marked = None
+    if not marked:
+        raise SystemExit(f"refusing to drop {name}: it has no marker for run {run}")
+    with admin() as conn:
+        conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+    print(f"drop-db: dropped {name}")
+
+
+def ensure_topic(topic):
+    if not topic.startswith(TOPIC_PREFIX):
+        raise SystemExit(f"refusing topic {topic}: not a scenario topic name")
+    if not topics.ensure_topic("kafka:9092", topic):
+        raise SystemExit(f"topic {topic} already exists; a run creates its own")
+    print(f"created {topic}")
+
+
+def delete_topic(topic, run):
+    if not topic.startswith(TOPIC_PREFIX) or not topic.endswith(run):
+        raise SystemExit(f"refusing to delete {topic}: not this run's topic")
+    topics.delete_topic("kafka:9092", topic)
+    print(f"deleted {topic}")
 
 
 def observer(db):
@@ -58,50 +95,64 @@ def late_event_ids(s):
     return {refs[r]["event"]["event_id"] for r in s["expected"]["late"]}
 
 
+def attempted_coordinates(conn):
+    return set(conn.execute("SELECT DISTINCT kafka_partition, kafka_offset FROM ingest.ingest_attempt "
+                            "WHERE source = 'stream'").fetchall())
+
+
 def wait(db, name, timeout):
+    """At-least-once delivery may apply a record more than once, so progress is the set of
+    distinct Kafka coordinates attempted, not the attempt count (KTD46)."""
     s = scenarios.load(name)
     want, late = len(s["emissions"]), late_event_ids(s)
     deadline = time.monotonic() + timeout
-    attempts, routed = 0, set()
+    coords, routed = set(), set()
     with observer(db) as conn:
         while time.monotonic() < deadline:
-            attempts = conn.execute("SELECT count(*) FROM ingest.ingest_attempt").fetchone()[0]
+            coords = attempted_coordinates(conn)
             routed = {r for (r,) in conn.execute("SELECT event_id FROM ingest.late_route").fetchall()}
-            if attempts >= want and late <= routed:
-                print(f"wait: {attempts} attempts for {want} emissions, late route {sorted(routed)}")
+            if len(coords) >= want and late <= routed:
+                print(f"wait: {len(coords)} distinct coordinates for {want} emissions, late route {sorted(routed)}")
                 return 0
             time.sleep(1)
-    print(f"wait: timed out after {timeout} s with {attempts}/{want} attempts, late route {sorted(routed)}, "
+    print(f"wait: timed out after {timeout} s with {len(coords)}/{want} coordinates, late route {sorted(routed)}, "
           f"expected late {sorted(late)}", file=sys.stderr)
     return 1
 
 
-def check(db, name, report_path):
-    """Oracle, late-route bounds and loader-versus-stream digests for one stream run."""
+def check(db, name, manifest_path, report_path):
+    """Oracle, attempts by coordinate, late-route and window bounds, and loader-versus-stream
+    digests. Every check is recorded, so the report is written even when one fails."""
     from loader import load
-    from tests.oracle import assert_matches
+    from tests.oracle import assert_matches, window_bounds
 
     s = scenarios.load(name)
+    cfg = scenarios.config(s)
     refs = {e["ref"]: e for e in s["emissions"]}
+    manifest = json.loads(Path(manifest_path).read_bytes())
     report = {"scenario": name, "stream_db": db, "checks": {}}
     failures = []
+    digests = {}
 
     def record(check_name, fn):
         try:
             report["checks"][check_name] = {"status": "passed", **(fn() or {})}
-        except AssertionError as exc:
-            report["checks"][check_name] = {"status": "failed", "detail": str(exc)}
+        except Exception as exc:  # an assertion or any error: recorded, never lost
+            report["checks"][check_name] = {"status": "failed", "detail": f"{type(exc).__name__}: {exc}"}
             failures.append(check_name)
 
     with psycopg.connect(dbname=db, autocommit=True) as conn:
-        stream_digests = None
-
         def oracle():
-            nonlocal stream_digests
-            stream_digests = assert_matches(conn, name)
-            return {"digests": dict(zip(("ledger", "rejection", "state"), stream_digests))}
+            digests["stream"] = assert_matches(conn, name, exact_attempts=False)
+            return {"digests": dict(zip(("ledger", "rejection", "state"), digests["stream"]))}
 
-        record("stream_matches_oracle", oracle)
+        def every_emission_attempted():
+            want = {(e["partition"], e["offset"]) for e in manifest["emissions"]}
+            got = attempted_coordinates(conn)
+            assert got == want, f"attempted coordinates differ: missing {sorted(want - got)}, extra {sorted(got - want)}"
+            sources = dict(conn.execute("SELECT source, count(*) FROM ingest.ingest_attempt GROUP BY source").fetchall())
+            assert set(sources) == {"stream"}, f"attempt sources {sources}"
+            return {"distinct_coordinates": len(got), "attempts": sources["stream"]}
 
         def late_route():
             routed = {r for (r,) in conn.execute("SELECT event_id FROM ingest.late_route").fetchall()}
@@ -111,32 +162,42 @@ def check(db, name, report_path):
             assert routed <= may, f"unexpected events in the late route: {sorted(routed - may)}"
             return {"late_route": sorted(routed), "late": sorted(must), "late_possible": sorted(may - must)}
 
+        def late_not_in_windows():
+            """Each provisional window row counts only records that were not late (AE4): between
+            its on-time records and those plus its possibly-late ones."""
+            bounds = window_bounds(s, cfg)
+            rows = conn.execute(
+                "SELECT (extract(epoch FROM window_start) * 1000000)::bigint, window_key, event_count "
+                "FROM ingest.window_provisional ORDER BY 1, 2").fetchall()
+            checked = []
+            for start, key, count in rows:
+                least, most = bounds.get((start, key), (0, 0))
+                assert least <= count <= most, f"window {start} {key} counts {count}, expected {least}..{most}"
+                checked.append({"window_start_us": start, "key": key, "count": count, "bounds": [least, most]})
+            return {"windows": checked}
+
+        record("stream_matches_oracle", oracle)
+        record("every_emission_attempted", every_emission_attempted)
         record("late_route_within_bounds", late_route)
-
-        def stream_source():
-            sources = dict(conn.execute("SELECT source, count(*) FROM ingest.ingest_attempt GROUP BY source").fetchall())
-            assert sources == {"stream": len(s["emissions"])}, f"attempt sources {sources}"
-            return {"attempts": sources}
-
-        record("every_attempt_came_from_the_stream", stream_source)
+        record("late_not_in_windows", late_not_in_windows)
 
     loader_db = "srp_loader_" + uuid.uuid4().hex[:12]
-    create_db(loader_db)
+    loader_run = "loader-" + loader_db
+    create_db(loader_db, loader_run)
     try:
-        with psycopg.connect(dbname=loader_db, user="loader", password=migrate.role_password("loader"),
-                             autocommit=True) as lconn, psycopg.connect(dbname=loader_db, autocommit=True) as su:
-            load.load(lconn, name)
-            loader_digests = assert_matches(su, name)
+        def loader_digests():
+            with psycopg.connect(dbname=loader_db, user="loader", password=migrate.role_password("loader"),
+                                 autocommit=True) as lconn, psycopg.connect(dbname=loader_db, autocommit=True) as su:
+                load.load(lconn, name)
+                digests["loader"] = assert_matches(su, name)
+            assert "stream" in digests, "stream digests unavailable"
+            assert tuple(digests["loader"]) == tuple(digests["stream"]), \
+                f"loader {digests['loader']} != stream {digests['stream']}"
+            return {"loader_digests": dict(zip(("ledger", "rejection", "state"), digests["loader"]))}
 
-        def same_digests():
-            assert stream_digests is not None, "stream digests unavailable"
-            assert tuple(loader_digests) == tuple(stream_digests), \
-                f"loader {loader_digests} != stream {stream_digests}"
-            return {"loader_digests": dict(zip(("ledger", "rejection", "state"), loader_digests))}
-
-        record("loader_and_stream_digests_identical", same_digests)
+        record("loader_and_stream_digests_identical", loader_digests)
     finally:
-        drop_db(loader_db)
+        drop_db(loader_db, loader_run)
 
     report["status"] = "failed" if failures else "passed"
     Path(report_path).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -148,9 +209,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for cmd in ("create-db", "drop-db"):
-        sub.add_parser(cmd).add_argument("name")
-    for cmd in ("ensure-topic", "delete-topic"):
-        sub.add_parser(cmd).add_argument("topic")
+        p = sub.add_parser(cmd)
+        p.add_argument("name")
+        p.add_argument("run")
+    sub.add_parser("ensure-topic").add_argument("topic")
+    p = sub.add_parser("delete-topic")
+    p.add_argument("topic")
+    p.add_argument("run")
     w = sub.add_parser("wait")
     w.add_argument("db")
     w.add_argument("scenario", choices=scenarios.names())
@@ -158,20 +223,21 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("db")
     c.add_argument("scenario", choices=scenarios.names())
+    c.add_argument("manifest")
     c.add_argument("report")
     args = parser.parse_args(argv)
     if args.command == "create-db":
-        create_db(args.name)
+        create_db(args.name, args.run)
     elif args.command == "drop-db":
-        drop_db(args.name)
+        drop_db(args.name, args.run)
     elif args.command == "ensure-topic":
-        topics.ensure_topic("kafka:9092", args.topic)
+        ensure_topic(args.topic)
     elif args.command == "delete-topic":
-        topics.delete_topic("kafka:9092", args.topic)
+        delete_topic(args.topic, args.run)
     elif args.command == "wait":
         return wait(args.db, args.scenario, args.timeout)
     elif args.command == "check":
-        return check(args.db, args.scenario, args.report)
+        return check(args.db, args.scenario, args.manifest, args.report)
     return 0
 
 

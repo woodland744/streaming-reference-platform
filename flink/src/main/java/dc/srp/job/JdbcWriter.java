@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Properties;
 import java.util.function.LongConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,17 +20,43 @@ final class JdbcWriter implements AutoCloseable {
   static final long BASE_BACKOFF_MS = 100;
   static final long MAX_BACKOFF_MS = 5000;
 
+  /** pgjdbc timeouts (seconds): no socket read waits longer than the role's statement timeout plus margin. */
+  static final String SOCKET_TIMEOUT_S = "60";
+  static final String CONNECT_TIMEOUT_S = "10";
+
   interface Work {
     void run(Connection connection) throws SQLException;
   }
 
-  private final JobConfig config;
+  interface Connector {
+    Connection open() throws SQLException;
+  }
+
+  interface Sleeper {
+    void sleep(long millis) throws InterruptedException;
+  }
+
+  private final Connector connector;
   private final LongConsumer onRetry;
+  private final Sleeper sleeper;
   private Connection connection;
 
   JdbcWriter(JobConfig config, LongConsumer onRetry) {
-    this.config = config;
+    this(() -> {
+      Properties props = new Properties();
+      props.setProperty("user", config.jdbcUser);
+      props.setProperty("password", config.jdbcPassword);
+      props.setProperty("socketTimeout", SOCKET_TIMEOUT_S);
+      props.setProperty("connectTimeout", CONNECT_TIMEOUT_S);
+      props.setProperty("tcpKeepAlive", "true");
+      return DriverManager.getConnection(config.jdbcUrl, props);
+    }, onRetry, Thread::sleep);
+  }
+
+  JdbcWriter(Connector connector, LongConsumer onRetry, Sleeper sleeper) {
+    this.connector = connector;
     this.onRetry = onRetry;
+    this.sleeper = sleeper;
   }
 
   static boolean transientState(String sqlState) {
@@ -66,7 +93,7 @@ final class JdbcWriter implements AutoCloseable {
         LOG.warn("transient database error (SQLSTATE {}), retry {} in {} ms", e.getSQLState(), attempt + 1, sleep);
         onRetry.accept(sleep);
         try {
-          Thread.sleep(sleep);
+          sleeper.sleep(sleep);
         } catch (InterruptedException ie) {
           Thread.currentThread().interrupt();
           throw new IOException("interrupted while retrying", ie);
@@ -77,7 +104,7 @@ final class JdbcWriter implements AutoCloseable {
 
   private Connection connection() throws SQLException {
     if (connection == null || connection.isClosed()) {
-      connection = DriverManager.getConnection(config.jdbcUrl, config.jdbcUser, config.jdbcPassword);
+      connection = connector.open();
       connection.setAutoCommit(false);
     }
     return connection;

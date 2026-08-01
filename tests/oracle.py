@@ -5,7 +5,11 @@ Expected identities come from the fixture: an accepted emission's event_id and e
 a database rejection's event_id, a contract rejection's raw-bytes SHA-256.
 """
 
+from datetime import datetime, timedelta
+
 from producer import canonical, contract, scenarios
+
+EPOCH = datetime(1970, 1, 1)
 
 
 def expected_tables(name):
@@ -45,9 +49,11 @@ def actual_tables(conn):
     return {"ledger": ledger, "rejections": rejections, "bookings": bookings, "attempts": attempts}
 
 
-def assert_matches(conn, name):
+def assert_matches(conn, name, exact_attempts=True):
     """Assert the database holds exactly the scenario's expected ledger, rejections and state,
-    with one attempt per emission. Returns ingest.digests() for loader-versus-stream checks."""
+    and, with exact_attempts, one attempt per emission (the loader). The stream delivers at least
+    once, so its callers check attempts by Kafka coordinates instead (stream_scenario.py).
+    Returns ingest.digests() for loader-versus-stream checks."""
     exp, act = expected_tables(name), actual_tables(conn)
     assert act["ledger"] == exp["ledger"], f"{name} ledger: missing {exp['ledger'] - act['ledger']}, " \
                                            f"unexpected {act['ledger'] - exp['ledger']}"
@@ -56,5 +62,63 @@ def assert_matches(conn, name):
         f"unexpected {act['rejections'] - exp['rejections']}"
     assert act["bookings"] == exp["bookings"], f"{name} state: missing {exp['bookings'] - act['bookings']}, " \
                                                f"unexpected {act['bookings'] - exp['bookings']}"
-    assert act["attempts"] == exp["emissions"], f"{name}: {act['attempts']} attempts for {exp['emissions']} emissions"
+    if exact_attempts:
+        assert act["attempts"] == exp["emissions"], f"{name}: {act['attempts']} attempts for {exp['emissions']} emissions"
     return conn.execute("SELECT ledger_digest, rejection_digest, state_digest FROM ingest.digests()").fetchone()
+
+
+def micros(timestamp):
+    return (datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S.%fZ") - EPOCH) // timedelta(microseconds=1)
+
+
+def window_max(t, size):
+    """Last timestamp (us) of the event-time window holding t; Flink's window.maxTimestamp()."""
+    return t - t % size + size - 1000
+
+
+def lateness_class(s, cfg):
+    """For each contract-valid emission: 'late' when it is late under every read order,
+    'on_time' when it cannot be late, 'possible' otherwise.
+
+    Flink drops an element to the late route when window.maxTimestamp() + allowed lateness <=
+    watermark. The watermark never exceeds (latest event time read anywhere) - delay - 1 ms,
+    which bounds it from above. A barrier waits until window W's row exists, which needs the
+    watermark at or past W.maxTimestamp(), which bounds it from below after the barrier.
+    """
+    size, delay, lateness = (cfg[k] * 1000 for k in ("window_size_ms", "watermark_delay_ms", "allowed_lateness_ms"))
+    barriers = {b["before"]: micros(b["wait_for_window_start"]) for b in s["barriers"]}
+    floor, latest, out = None, None, {}
+    for e in s["emissions"]:
+        if e["ref"] in barriers:
+            floor = max(floor or 0, barriers[e["ref"]] + size - 1000)
+        if scenarios.declared_contract_outcome(s, e["ref"]) != "accepted":
+            continue
+        t = micros(e["event"]["event_time"])
+        limit = window_max(t, size) + lateness
+        if floor is not None and limit <= floor:
+            out[e["ref"]] = "late"
+        elif latest is None or limit > latest - delay - 1000:
+            out[e["ref"]] = "on_time"
+        else:
+            out[e["ref"]] = "possible"
+        latest = t if latest is None else max(latest, t)
+    return out
+
+
+def window_bounds(s, cfg):
+    """Expected provisional window counts, {(window_start_us, event_type): (least, most)}.
+
+    Every contract-accepted record counts in its window (re-deliveries and database rejections
+    too), except late ones: `late` emissions never count, `late_possible` ones may (KTD36)."""
+    size = cfg["window_size_ms"] * 1000
+    classes = lateness_class(s, cfg)
+    bounds = {}
+    for e in s["emissions"]:
+        cls = classes.get(e["ref"])
+        if cls is None:
+            continue  # refused by the contract: never reaches the windows
+        t = micros(e["event"]["event_time"])
+        key = (t - t % size, e["event"]["event_type"])
+        least, most = bounds.get(key, (0, 0))
+        bounds[key] = (least + (cls == "on_time"), most + (cls != "late"))
+    return bounds

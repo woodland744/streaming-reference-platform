@@ -14,7 +14,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
-	evidence-header ci lock fixtures-doc migrate job-jar scenarios-m2 scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
+	evidence-header ci lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -28,11 +28,11 @@ build: job-jar
 # goes through run_exclusive.sh too, so it refuses beside a dev run or past the budget.
 up:
 	$(EXCLUSIVE) --starts "$$($(COMPOSE) $(DEMO_PROFILES) config --services | tr '\n' ' ')" up -- \
-		$(COMPOSE) $(DEMO_PROFILES) up -d --wait --wait-timeout 300
+		bash scripts/stack_baseline.sh up $(DEMO_PROFILES)
 
 up-core:
 	$(EXCLUSIVE) --starts "$$($(COMPOSE) --profile core config --services | tr '\n' ' ')" up-core -- \
-		$(COMPOSE) --profile core up -d --wait --wait-timeout 300
+		bash scripts/stack_baseline.sh up --profile core
 
 down:
 	$(COMPOSE) --profile '*' down -v
@@ -70,8 +70,9 @@ ci: stop-extras up-core
 	$(MAKE) test-py FACTS=$(FACTS)
 	$(MAKE) test-java
 	$(MAKE) test-host
+	$(MAKE) check-job-lib
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
-		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed"
+		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed --check check-job-lib=passed"
 
 # Migrates the stack's database (booking); tests and scenarios migrate databases of their own.
 migrate: stop-extras
@@ -86,8 +87,12 @@ lock: stop-extras
 		--python-platform x86_64-unknown-linux-gnu --no-header -o requirements.lock requirements.in'
 
 # The job jar that flink-client submits (flink/target/booking-job.jar).
+# target/lib is emptied first, so a dependency removed from the pom cannot linger in the image.
 job-jar: stop-extras
-	$(EXCLUSIVE) job-jar -- $(DEV) mvn -B -q -f flink/pom.xml -DskipTests package
+	$(EXCLUSIVE) job-jar -- $(DEV) sh -c 'rm -rf flink/target/lib && mvn -B -q -f flink/pom.xml -DskipTests package'
+
+check-job-lib:
+	bash scripts/check_job_lib.sh
 
 # One stream scenario run (KTD40). Its steps start one tools container at a time, the largest
 # being dev, so the budget check counts dev.

@@ -13,17 +13,16 @@ import subprocess
 import unicodedata
 import sys
 from collections import Counter
-from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from producer import canonical, contract, scenarios
+from tests.oracle import lateness_class, micros
 
 REPO = Path(__file__).resolve().parents[2]
 REASONS = canonical.parse((REPO / "contracts/reason-codes.json").read_bytes(), canonical.MAX_FILE_BYTES)
 CURRENCIES = canonical.parse((REPO / "contracts/currencies.json").read_bytes(), canonical.MAX_FILE_BYTES)["currencies"]
-EPOCH = datetime(1970, 1, 1)
 NAMES = scenarios.names()
 ANALYTICS = [n for n in NAMES if scenarios.load(n)["analytics"]]
 
@@ -209,44 +208,6 @@ def test_fixtures_doc_is_current():
 
 
 # --------------------------------------------------------------------------- window math
-def micros(timestamp):
-    return (datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S.%fZ") - EPOCH) // timedelta(microseconds=1)
-
-
-def window_max(t, size):
-    """Last timestamp (us) of the event-time window holding t; Flink's window.maxTimestamp()."""
-    return t - t % size + size - 1000
-
-
-def lateness_class(s, cfg):
-    """For each contract-valid emission: 'late' when it is late under every read order,
-    'on_time' when it cannot be late, 'possible' otherwise.
-
-    Flink drops an element to the late route when window.maxTimestamp() + allowed lateness <=
-    watermark. The watermark never exceeds (latest event time read anywhere) - delay - 1 ms,
-    which bounds it from above. A barrier waits until window W's row exists, which needs the
-    watermark at or past W.maxTimestamp(), which bounds it from below after the barrier.
-    """
-    size, delay, lateness = (cfg[k] * 1000 for k in ("window_size_ms", "watermark_delay_ms", "allowed_lateness_ms"))
-    barriers = {b["before"]: micros(b["wait_for_window_start"]) for b in s["barriers"]}
-    floor, latest, out = None, None, {}
-    for e in s["emissions"]:
-        if e["ref"] in barriers:
-            floor = max(floor or 0, barriers[e["ref"]] + size - 1000)
-        if scenarios.declared_contract_outcome(s, e["ref"]) != "accepted":
-            continue
-        t = micros(e["event"]["event_time"])
-        limit = window_max(t, size) + lateness
-        if floor is not None and limit <= floor:
-            out[e["ref"]] = "late"
-        elif latest is None or limit > latest - delay - 1000:
-            out[e["ref"]] = "on_time"
-        else:
-            out[e["ref"]] = "possible"
-        latest = t if latest is None else max(latest, t)
-    return out
-
-
 @pytest.mark.parametrize("name", NAMES)
 def test_late_declarations_follow_the_window_math(name):
     s = scenarios.load(name)

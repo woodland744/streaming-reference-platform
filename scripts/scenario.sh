@@ -40,14 +40,37 @@ flink() {  # flink ACTION ARGS...: the -D options must precede the jar and the j
 }
 
 job=""
+topic_created=0
+job_name="booking-ingestion $topic"
+
+# Cancel this run's job: by JobID when known, otherwise by its unique name in `flink list`.
+cancel_job() {
+  local ids
+  if [ -n "$job" ]; then
+    ids=$job
+  else
+    flink list -r > "$out/list.log" 2>&1 || return 1
+    ids=$(grep -F " : $job_name (" "$out/list.log" | sed -n 's/^.* : \([0-9a-f]\{32\}\) : .*$/\1/p' || true)
+  fi
+  for id in $ids; do
+    flink cancel "$id" >> "$out/cancel.log" 2>&1 || return 1
+  done
+  job=""
+}
+
+# Drops only what this run created: the database carries the run's marker, and the topic is
+# deleted only if this run created it. If the job cannot be cancelled, nothing is dropped.
 cleanup() {
   status=$?
-  if [ -n "$job" ]; then
-    flink cancel "$job" > "$out/cancel.log" 2>&1 || echo "cancel of $job failed; see $out/cancel.log" >&2
+  if ! cancel_job; then
+    echo "scenario $scenario: could not cancel job $job_name; keeping $db and $topic (see $out/cancel.log)" >&2
+    exit 1
   fi
-  producer python scripts/stream_scenario.py delete-topic "$topic" > "$out/delete-topic.log" 2>&1 || true
+  if [ "$topic_created" = 1 ]; then
+    producer python scripts/stream_scenario.py delete-topic "$topic" "$run" > "$out/delete-topic.log" 2>&1 || status=1
+  fi
   if [ "${KEEP_DB:-0}" != 1 ]; then
-    dev python scripts/stream_scenario.py drop-db "$db" > "$out/drop-db.log" 2>&1 || true
+    dev python scripts/stream_scenario.py drop-db "$db" "$run" > "$out/drop-db.log" 2>&1 || status=1
   fi
   echo "scenario $scenario: exit $status; logs in $out"
   exit "$status"
@@ -55,8 +78,9 @@ cleanup() {
 trap cleanup EXIT
 
 echo "scenario $scenario: database $db, topic $topic"
-dev python scripts/stream_scenario.py create-db "$db" > "$out/create-db.log" 2>&1
+dev python scripts/stream_scenario.py create-db "$db" "$run" > "$out/create-db.log" 2>&1
 producer python scripts/stream_scenario.py ensure-topic "$topic" > "$out/topic.log" 2>&1
+topic_created=1
 
 flink run -d /opt/job/booking-job.jar \
   --bootstrap kafka:9092 --topic "$topic" --group "$group" \
@@ -73,7 +97,7 @@ producer python -m producer.produce "$scenario" --topic "$topic" --dsn "host=pos
 producer python scripts/stream_scenario.py wait "$db" "$scenario" > "$out/wait.log" 2>&1
 
 # Cancel before checking, so dev runs beside core only (the test combination).
-flink cancel "$job" > "$out/cancel.log" 2>&1
-job=""
-dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/report.json" > "$out/check.log" 2>&1
+cancel_job
+dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/emission-manifest.json" "$out/report.json" \
+  > "$out/check.log" 2>&1
 echo "scenario $scenario: $(sed -n 's/^  "status": "\(.*\)",*$/\1/p' "$out/report.json" | tail -n 1)"

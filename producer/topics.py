@@ -20,5 +20,7 @@ def ensure_topic(bootstrap, topic, partitions=3, retention_ms=RETENTION_MS, time
 
 
 def delete_topic(bootstrap, topic, timeout=30):
+    if not topic.startswith("booking-"):
+        raise ValueError(f"refusing to delete {topic}: only scenario topics (booking-*) are deleted")
     admin = AdminClient({"bootstrap.servers": bootstrap})
     admin.delete_topics([topic])[topic].result(timeout)
