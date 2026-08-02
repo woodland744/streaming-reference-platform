@@ -10,6 +10,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 HELPERS = sorted((REPO / "scripts/authoring").glob("*.py"))
+AUDIT = Path(__file__).with_name("authoring_audit.py")
 GENERATED = ("contracts/vectors", "scenarios", "booking-analytics/fixtures")
 FORBIDDEN = {"producer", "loader", "database", "rfc8785", "jsonschema", "psycopg"}
 
@@ -38,8 +39,11 @@ def test_helpers_import_only_the_standard_library(path):
 def regenerated(tmp_path_factory):
     root = tmp_path_factory.mktemp("regenerated")
     (root / "contracts/vectors").mkdir(parents=True)
+    # Each helper runs isolated (-I) under the audit hook, so the drift test also proves at run
+    # time that it imported only the standard library and started no process or other code.
     for path in HELPERS:
-        subprocess.run([sys.executable, str(path), str(root)], check=True, capture_output=True)
+        result = subprocess.run([sys.executable, "-I", str(AUDIT), str(path), str(root)], capture_output=True, text=True)
+        assert result.returncode == 0, f"{path.name}: {result.stderr}"
     return root
 
 
@@ -53,3 +57,23 @@ def test_regeneration_matches_the_committed_files(regenerated):
     assert sorted(produced) == sorted(committed), "generated and committed file sets differ"
     for name, data in produced.items():
         assert data == committed[name], f"{name} differs from its helper's output"
+
+
+@pytest.mark.parametrize(("body", "message"), [
+    ("__import__('rfc8785')", "import of 'rfc8785'"),
+    ("import importlib; importlib.import_module('jsonschema')", "import of 'jsonschema"),
+    ("import sys; sys.path.insert(0, '/workspace'); import producer", "import of 'producer'"),
+    ("exec('x = 1')", "of '<string>' called from"),
+    ("import runpy; runpy.run_path(__file__ + '.other.py')", "not allowed"),
+    ("import subprocess; subprocess.run(['true'])", "subprocess.Popen is not allowed"),
+    ("import os; os.system('true')", "os.system is not allowed"),
+], ids=["__import__", "import_module", "sys.path", "exec", "runpy", "subprocess", "os.system"])
+def test_the_audit_hook_stops_dynamic_escapes(tmp_path, body, message):
+    helper = tmp_path / "author_escape.py"
+    helper.write_text("import json\n" + body + "\nprint('escaped')\n", "utf-8")
+    (tmp_path / "author_escape.py.other.py").write_text("x = 1\n", "utf-8")
+    result = subprocess.run([sys.executable, "-I", str(AUDIT), str(helper), str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode == 3, (result.returncode, result.stdout, result.stderr)
+    assert message in result.stderr
+    assert "escaped" not in result.stdout
