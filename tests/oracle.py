@@ -122,3 +122,18 @@ def window_bounds(s, cfg):
         least, most = bounds.get(key, (0, 0))
         bounds[key] = (least + (cls == "on_time"), most + (cls != "late"))
     return bounds
+
+
+def windows_that_must_fire(s, cfg):
+    """Windows with a positive lower bound that the watermark is certain to have passed: every
+    partition read an accepted event at or after the window's end plus the watermark delay."""
+    size, delay = cfg["window_size_ms"] * 1000, cfg["watermark_delay_ms"] * 1000
+    latest = {}
+    for e in s["emissions"]:
+        if scenarios.declared_contract_outcome(s, e["ref"]) == "accepted":
+            t = micros(e["event"]["event_time"])
+            latest[e["partition"]] = max(latest.get(e["partition"], t), t)
+    if len(latest) < cfg["partitions"]:
+        return set()
+    floor = min(latest.values())
+    return {key for key, (least, _) in window_bounds(s, cfg).items() if least > 0 and key[0] + size + delay <= floor}

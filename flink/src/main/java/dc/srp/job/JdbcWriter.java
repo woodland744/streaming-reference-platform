@@ -75,6 +75,11 @@ final class JdbcWriter implements AutoCloseable {
         || sqlState.equals("40P01") || sqlState.startsWith("57P0"));
   }
 
+  /** Connection errors (08) and server shutdowns (57P0x) leave the connection unusable. */
+  static boolean reconnects(String sqlState) {
+    return sqlState.startsWith("08") || sqlState.startsWith("57P0");
+  }
+
   static long backoffMs(int attempt) {
     return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS << Math.min(attempt, 20));
   }
@@ -97,7 +102,7 @@ final class JdbcWriter implements AutoCloseable {
           throw new IOException("database write failed after " + (attempt + 1) + " attempt(s), SQLSTATE "
               + e.getSQLState(), e);
         }
-        if (e.getSQLState().startsWith("08")) {
+        if (reconnects(e.getSQLState())) {
           closeQuietly();
         }
         long sleep = backoffMs(attempt);

@@ -61,19 +61,26 @@ def test_regeneration_matches_the_committed_files(regenerated):
 
 @pytest.mark.parametrize(("body", "message"), [
     ("__import__('rfc8785')", "import of 'rfc8785'"),
-    ("import importlib; importlib.import_module('jsonschema')", "import of 'jsonschema"),
+    # import_module raises no import event for the package itself; its code running from
+    # site-packages is what stops it
+    ("import importlib; importlib.import_module('jsonschema')", "site-packages/jsonschema"),
     ("import sys; sys.path.insert(0, '/workspace'); import producer", "import of 'producer'"),
     ("exec('x = 1')", "of '<string>' called from"),
     ("import runpy; runpy.run_path(__file__ + '.other.py')", "not allowed"),
     ("import subprocess; subprocess.run(['true'])", "subprocess.Popen is not allowed"),
     ("import os; os.system('true')", "os.system is not allowed"),
-], ids=["__import__", "import_module", "sys.path", "exec", "runpy", "subprocess", "os.system"])
+    ("import runpy, glob; runpy.run_path(sorted(glob.glob('/usr/local/lib/python3.12/site-packages/rfc8785/*.py'))[0])",
+     "site-packages"),
+    ("import marshal; marshal.loads(MARSHALLED)", "marshal.loads called from"),
+], ids=["__import__", "import_module", "sys.path", "exec", "runpy", "subprocess", "os.system", "runpy-site-packages",
+        "marshal"])
 def test_the_audit_hook_stops_dynamic_escapes(tmp_path, body, message):
     helper = tmp_path / "author_escape.py"
-    helper.write_text("import json\n" + body + "\nprint('escaped')\n", "utf-8")
+    marshalled = repr(__import__("marshal").dumps(compile("x = 1", "<payload>", "exec")))
+    helper.write_text("import json\nMARSHALLED = " + marshalled + "\n" + body + "\nprint('escaped')\n", "utf-8")
     (tmp_path / "author_escape.py.other.py").write_text("x = 1\n", "utf-8")
     result = subprocess.run([sys.executable, "-I", str(AUDIT), str(helper), str(tmp_path)],
                             capture_output=True, text=True)
     assert result.returncode == 3, (result.returncode, result.stdout, result.stderr)
-    assert message in result.stderr
+    assert message in result.stderr, result.stderr
     assert "escaped" not in result.stdout

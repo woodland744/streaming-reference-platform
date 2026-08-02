@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Container identity baseline (KTD45). A container that restarts or is recreated gets a new
-# cgroup, so its memory.events start again from zero; the baseline makes that visible.
-#   snapshot                  print "service id started_at restart_count" for this project's containers
-#   up PROFILE_ARGS...        snapshot, `docker compose PROFILE_ARGS up -d --wait`, then record in the
-#                             baseline only the containers this start created or started; a container
-#                             that changed before it (outside make up) keeps its old entry and fails
-#                             check_compose (container_replaced)
-#   accept SERVICE REASON     a scenario restarted SERVICE on purpose: take its current identity and
-#                             log the reason
+# Container identity baseline (KTD45, KTD50). A container that restarts or is recreated gets a
+# new cgroup, so its memory.events start again from zero; the baseline makes that visible.
+#   snapshot                  print "service id started_at restart_count" for this project's
+#                             running containers
+#   up PROFILE_ARGS...        refuse if a baseline container died abnormally (OOM-killed, or an
+#                             exit code other than 0 or 143); otherwise snapshot,
+#                             `docker compose PROFILE_ARGS up -d --wait`, and record in the baseline
+#                             only the containers this start created or started. A container that
+#                             changed before it (outside make up) keeps its old entry and fails
+#                             check_compose (container_replaced).
+#   pre-action SERVICE OUT    before a deliberate restart: SERVICE's identity must equal its
+#                             baseline entry and its memory.events max/oom/oom_kill must be 0;
+#                             writes both to OUT (the evidence the restart is about to discard)
+#   accept SERVICE REASON PRE DELTA
+#                             after the deliberate restart: the same container (Id unchanged), a
+#                             new StartedAt and exactly DELTA more restart-policy restarts than in
+#                             PRE; then take its identity and log the reason
 # The baseline is docs/evidence/raw/.stack-baseline; docker_facts.sh copies it into each facts dir.
 set -euo pipefail
 
@@ -17,22 +25,47 @@ accepted="$repo/docs/evidence/raw/stack-baseline-accepted.log"
 project=dc-streaming-reference-platform
 mkdir -p "$repo/docs/evidence/raw"
 touch "$baseline"
+fail() { echo "stack_baseline: $*" >&2; exit 1; }
 
+inspect() {  # inspect ID...: "service id started_at restart_count" per container
+  docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Id}} {{.State.StartedAt}} {{.RestartCount}}' "$@"
+}
 snapshot() {
   local ids
   ids=$(docker ps -q --no-trunc --filter "label=com.docker.compose.project=$project")
   [ -z "$ids" ] && return 0
   # shellcheck disable=SC2086
-  docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Id}} {{.State.StartedAt}} {{.RestartCount}}' $ids | sort
+  inspect $ids | sort
 }
-
+container_of() {
+  docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.service=$1" | head -n 1
+}
 entry() { awk -v s="$1" '$1 == s' "$2"; }
+cgroup_events() {  # SERVICE: "max N oom N oom_kill N" from the running container's cgroup
+  local id cg
+  id=$(container_of "$1")
+  cg=$(ls -d /sys/fs/cgroup/system.slice/docker-"$id".scope 2>/dev/null || ls -d /sys/fs/cgroup/docker/"$id")
+  awk '$1 == "max" || $1 == "oom" || $1 == "oom_kill" {printf "%s%s %s", (n++ ? " " : ""), $1, $2} END {print ""}' \
+    "$cg/memory.events"
+}
 
 case "${1:-}" in
   snapshot)
     snapshot ;;
   up)
     shift
+    # A baseline container that is not running must have stopped cleanly; an OOM kill or a crash
+    # would otherwise be laundered into a fresh baseline entry by this start.
+    while read -r service id _; do
+      [ -n "$service" ] || continue
+      state=$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}' "$id" 2>/dev/null || true)
+      [ -n "$state" ] || continue  # removed (make down): nothing to judge
+      read -r running oom code <<< "$state"
+      if [ "$running" = false ] && { [ "$oom" = true ] || { [ "$code" != 0 ] && [ "$code" != 143 ]; }; }; then
+        fail "$service ($id) stopped abnormally (OOMKilled=$oom, exit $code); inspect it before starting the stack again"
+      fi
+    done < "$baseline"
     before=$(mktemp)
     after=$(mktemp)
     trap 'rm -f "$before" "$after"' EXIT
@@ -55,15 +88,36 @@ case "${1:-}" in
     rm -f "$updated"
     echo "stack baseline:"
     cat "$baseline" ;;
-  accept)
-    service=${2:?usage: accept SERVICE REASON}
-    reason=${3:?usage: accept SERVICE REASON}
+  pre-action)
+    service=${2:?usage: pre-action SERVICE OUT}
+    out=${3:?usage: pre-action SERVICE OUT}
     current=$(snapshot | awk -v s="$service" '$1 == s')
-    [ -n "$current" ] || { echo "stack_baseline: $service is not running" >&2; exit 1; }
+    [ -n "$current" ] || fail "$service is not running"
+    [ "$current" = "$(entry "$service" "$baseline")" ] || \
+      fail "$service is '$current', not its baseline '$(entry "$service" "$baseline")'; an unexplained change came first"
+    events=$(cgroup_events "$service")
+    [ "$events" = "max 0 oom 0 oom_kill 0" ] || fail "$service memory.events before the deliberate action: $events"
+    printf '%s\n%s\n' "$current" "$events" > "$out"
+    echo "pre-action $service: $current; $events" ;;
+  accept)
+    service=${2:?usage: accept SERVICE REASON PRE DELTA}
+    reason=${3:?usage: accept SERVICE REASON PRE DELTA}
+    pre_file=${4:?usage: accept SERVICE REASON PRE DELTA}
+    delta=${5:?usage: accept SERVICE REASON PRE DELTA}
+    read -r _ pre_id pre_started pre_restarts < "$pre_file"
+    [ "$(entry "$service" "$baseline")" = "$service $pre_id $pre_started $pre_restarts" ] || \
+      fail "the baseline for $service changed since pre-action"
+    current=$(snapshot | awk -v s="$service" '$1 == s')
+    [ -n "$current" ] || fail "$service is not running"
+    read -r _ id started restarts <<< "$current"
+    [ "$id" = "$pre_id" ] || fail "$service was recreated ($pre_id -> $id), not restarted"
+    [ "$started" != "$pre_started" ] || fail "$service did not restart"
+    [ "$((restarts - pre_restarts))" = "$delta" ] || \
+      fail "$service restarted $((restarts - pre_restarts)) time(s) by policy, expected $delta"
     { awk -v s="$service" '$1 != s' "$baseline"; echo "$current"; } | sort > "$baseline.new"
     mv "$baseline.new" "$baseline"
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) accepted $current: $reason" >> "$accepted" ;;
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) accepted $current (pre: $(tail -n 1 "$pre_file")): $reason" >> "$accepted" ;;
   *)
-    echo "usage: stack_baseline.sh snapshot | up PROFILE_ARGS... | accept SERVICE REASON" >&2
+    echo "usage: stack_baseline.sh snapshot | up PROFILE_ARGS... | pre-action SERVICE OUT | accept SERVICE REASON PRE DELTA" >&2
     exit 2 ;;
 esac

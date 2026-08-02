@@ -75,6 +75,24 @@ class JdbcWriterTest {
   }
 
   @Test
+  void serverShutdownReconnects() throws Exception {
+    java.util.List<FakeConnection> opened = new java.util.ArrayList<>();
+    int[] calls = {0};
+    JdbcWriter w = new JdbcWriter(() -> {
+      FakeConnection f = new FakeConnection();
+      opened.add(f);
+      return f.proxy();
+    }, ms -> { }, ms -> { });
+    w.inTransaction(c -> {
+      if (++calls[0] == 1) {
+        throw sqlState("57P01");
+      }
+    });
+    assertEquals(2, opened.size(), "57P01 (admin shutdown) opens a new connection");
+    assertTrue(opened.get(0).closed);
+  }
+
+  @Test
   void connectionErrorsReconnect() throws Exception {
     java.util.List<FakeConnection> opened = new java.util.ArrayList<>();
     int[] calls = {0};

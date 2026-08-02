@@ -29,7 +29,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 
 from database import migrate  # noqa: E402
-from producer import scenarios, topics  # noqa: E402
+from producer import canonical, scenarios, topics  # noqa: E402
 
 DB_PREFIXES = ("srp_stream_", "srp_loader_")
 TOPIC_PREFIX = "booking-"
@@ -149,12 +149,12 @@ def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
     """Oracle, attempts by coordinate, late-route and window bounds, and loader-versus-stream
     digests. Every check is recorded, so the report is written even when one fails."""
     from loader import load
-    from tests.oracle import assert_matches, window_bounds
+    from tests.oracle import assert_matches, window_bounds, windows_that_must_fire
 
     s = scenarios.load(name)
     cfg = scenarios.config(s)
     refs = {e["ref"]: e for e in s["emissions"]}
-    manifest = json.loads(Path(manifest_path).read_bytes())
+    manifest = canonical.parse(Path(manifest_path).read_bytes(), canonical.MAX_FILE_BYTES)
     report = Report(scenario=name, stream_db=db)
     record = report.record
     digests = {}
@@ -187,6 +187,9 @@ def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
             rows = conn.execute(
                 "SELECT (extract(epoch FROM window_start) * 1000000)::bigint, window_key, event_count "
                 "FROM ingest.window_provisional ORDER BY 1, 2").fetchall()
+            present = {(start, key) for start, key, _ in rows}
+            unfired = windows_that_must_fire(s, cfg) - present
+            assert not unfired, f"windows that must have fired have no row: {sorted(unfired)}"
             checked = []
             for start, key, count in rows:
                 least, most = bounds.get((start, key), (0, 0))
@@ -202,7 +205,7 @@ def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
         else:
             from recovery_steps import recovery_checks
 
-            facts = json.loads(Path(recovery_path).read_bytes())
+            facts = canonical.parse(Path(recovery_path).read_bytes(), canonical.MAX_FILE_BYTES)
             report.data["recovery_facts"] = facts
             record("recovery", lambda: recovery_checks(conn, s, facts, fault))
 

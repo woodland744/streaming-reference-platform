@@ -32,7 +32,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 
 from database import migrate  # noqa: E402
-from producer import scenarios  # noqa: E402
+from producer import canonical, scenarios  # noqa: E402
 from stream_scenario import Report, attempted_coordinates, create_db, drop_db, observer  # noqa: E402
 
 REST = "http://flink-jobmanager:8081"
@@ -40,9 +40,26 @@ DIGESTS = "SELECT ledger_digest, rejection_digest, state_digest FROM ingest.dige
 NOOPS = ("noop_retry", "noop_rejected")
 
 
+def read_json(path, allow_floats=False):
+    """Files this run wrote (manifests, facts, samples) go through the safe parser too (KTD50)."""
+    return canonical.parse(Path(path).read_bytes(), canonical.MAX_FILE_BYTES, allow_floats=allow_floats)
+
+
+def group_offsets(group, topic):
+    """The consumer group's committed offsets for the topic, {partition: offset}, as JSON."""
+    from confluent_kafka import ConsumerGroupTopicPartitions, TopicPartition
+    from confluent_kafka.admin import AdminClient
+
+    admin = AdminClient({"bootstrap.servers": "kafka:9092"})
+    partitions = [TopicPartition(topic, p) for p in range(3)]
+    future = admin.list_consumer_group_offsets([ConsumerGroupTopicPartitions(group, partitions)])[group]
+    result = future.result(30)
+    print(json.dumps({str(tp.partition): tp.offset for tp in result.topic_partitions}))
+
+
 def rest(path):
     with urllib.request.urlopen(REST + path, timeout=10) as r:
-        return json.loads(r.read())
+        return canonical.parse(r.read(), canonical.MAX_FILE_BYTES, allow_floats=True)
 
 
 def refs(name):
@@ -59,7 +76,7 @@ def refs(name):
 
 
 def merge_manifests(out, paths):
-    manifests = [json.loads(Path(p).read_bytes()) for p in paths]
+    manifests = [read_json(p) for p in paths]
     merged = {**manifests[0], "segments": len(manifests),
               "emissions": [e for m in manifests for e in m["emissions"]],
               "barriers": [b for m in manifests for b in m["barriers"]],
@@ -160,7 +177,7 @@ def replay_record(db, topic, manifest_path, replay_id):
     """Records the replay (R11): range, contract version, input manifest and the digests the
     ledger, rejections and state must still have afterwards."""
     raw = Path(manifest_path).read_bytes()
-    start, stop = manifest_offsets(json.loads(raw))
+    start, stop = manifest_offsets(canonical.parse(raw, canonical.MAX_FILE_BYTES))
     with psycopg.connect(dbname=db, autocommit=True) as conn:
         boundary = dict(zip(("ledger", "rejection", "state"), conn.execute(DIGESTS).fetchone()))
         conn.execute(
@@ -200,28 +217,39 @@ def replay_verify(db, replay_id, job, report_path):
     return 1 if failures else 0
 
 
+def coordinates(rows):
+    return {(r["partition"], r["offset"]) for r in rows}
+
+
+def assert_resumed(before, later, ack_s, resume, rec):
+    """The restart resumed exactly where it should (U8, CLAUDE.md two-sided assertions).
+
+    before: the first job attempt's (or job's) attempts; later: the restarted attempt's (or the
+    resubmitted job's). Every event applied after the checkpoint was acknowledged must have been
+    re-applied as a no-op, and `resume(row)` must hold for every later attempt: nothing older
+    than the resume point was read again."""
+    exposed = [r for r in before if r["outcome"] in ("applied", "ledger_only") and r["at"] > ack_s]
+    reapplied = [r for r in later if r["outcome"] in NOOPS]
+    assert len(exposed) >= rec["min_noop_reapplications"], \
+        f"only {len(exposed)} events applied after the checkpoint: the failure did not land as planned"
+    missing = coordinates(exposed) - coordinates(reapplied)
+    assert not missing, f"{len(missing)} events past the checkpoint were not re-applied: {sorted(missing)[:5]}"
+    too_early = [r for r in later if not resume(r)]
+    assert not too_early, f"{len(too_early)} attempts re-read records before the resume point: " \
+                          f"{sorted(coordinates(too_early))[:5]}"
+    return {"applied_after_checkpoint": len(exposed), "reapplied_as_noops": len(reapplied),
+            "later_attempts": len(later)}
+
+
 def recovery_checks(conn, s, facts, fault):
-    """The scenario's recovery assertions (U8, AE5): the failure landed where planned and every
-    event applied past the restored position was re-applied as a no-op."""
+    """The scenario's recovery assertions (U8, AE5, KTD48, KTD50)."""
     rec = s["expected"]["recovery"]
-    attempts = conn.execute("SELECT job_id, job_attempt, outcome, attempted_at FROM ingest.ingest_attempt "
-                            "WHERE source = 'stream'").fetchall()
+    rows = [dict(zip(("job", "attempt", "outcome", "at", "partition", "offset"), (j, a, o, t.timestamp(), p, off)))
+            for j, a, o, t, p, off in conn.execute(
+                "SELECT job_id, job_attempt, outcome, attempted_at, kafka_partition, kafka_offset "
+                "FROM ingest.ingest_attempt WHERE source = 'stream'").fetchall()]
     faults = conn.execute("SELECT job_id, job_attempt, commits FROM ingest.fault_log").fetchall()
-    noops = [a for a in attempts if a[2] in NOOPS]
-    out = {"attempts": len(attempts), "noops": len(noops), "faults": [list(f) for f in faults]}
-    if rec["kind"] == "taskmanager_halt" and fault == "off":
-        # Negative control: without the fault nothing is re-applied, and the fault-on assertions
-        # must fail on this run, which proves they can fail.
-        assert not faults, f"fault log not empty: {faults}"
-        assert not noops, f"{len(noops)} no-op re-applications without a fault"
-        assert {a[1] for a in attempts} == {0}, "a task attempt other than 0 wrote without a fault"
-        try:
-            recovery_checks(conn, s, {**facts, "taskmanager_restarts": 1}, "on")
-        except AssertionError as exc:
-            out["fault_on_assertions_fail_as_expected"] = str(exc)
-        else:
-            raise AssertionError("the fault-on assertions passed on a run without a fault")
-        return out
+    out = {"attempts": len(rows), "noops": sum(r["outcome"] in NOOPS for r in rows), "faults": [list(f) for f in faults]}
     if rec["kind"] == "full_replay":
         replay = facts["replay"]
         assert replay["status"] == "passed", f"replay failed: {replay['failures']}"
@@ -229,25 +257,42 @@ def recovery_checks(conn, s, facts, fault):
         assert replayed >= rec["min_noop_reapplications"], f"only {replayed} replayed no-ops"
         out.update({"replayed_noops": replayed, "replay_job": replay["replay_job"]})
         return out
-    ack = facts["checkpoint"]["latest_ack_timestamp_ms"] / 1000
+    ack_s = facts["checkpoint"]["latest_ack_timestamp_ms"] / 1000
     if rec["kind"] == "taskmanager_halt":
+        trigger_s = facts["checkpoint"]["trigger_timestamp_ms"] / 1000
+        before = [r for r in rows if r["attempt"] == 0]
+        later = [r for r in rows if r["attempt"] and r["attempt"] > 0]
+        # Read before the checkpoint was triggered, so covered by it: never read again.
+        covered = coordinates([r for r in before if r["at"] < trigger_s])
+        resume = lambda r: (r["partition"], r["offset"]) not in covered  # noqa: E731
+        if fault == "off":
+            # Negative control: no fault, no restart, no no-op; and the resume assertion itself
+            # must fail on this run, not an earlier precondition (CLAUDE.md).
+            assert not faults, f"fault log not empty: {faults}"
+            assert facts["taskmanager_restarts"] == 0, f"TaskManager restarted {facts['taskmanager_restarts']} time(s)"
+            assert not out["noops"], f"{out['noops']} no-op re-applications without a fault"
+            assert not later, "a task attempt other than 0 wrote without a fault"
+            try:
+                assert_resumed(before, later, ack_s, resume, rec)
+            except AssertionError as exc:
+                out["resume_assertion_fails_as_expected"] = str(exc)
+            else:
+                raise AssertionError("the resume assertion passed on a run without a restart")
+            return out
         assert len(faults) == 1 and faults[0][1] == 0 and faults[0][2] == rec["halt_after_commits"], \
             f"expected one halt after {rec['halt_after_commits']} commits on attempt 0, got {faults}"
-        assert facts.get("taskmanager_restarts", 0) >= 1, "the TaskManager container did not restart"
-        before = [a for a in attempts if a[1] == 0]
-        later = [a for a in attempts if a[1] and a[1] > 0]
-    else:  # jobmanager_restart: a resubmitted job, not a restarted task
+        assert facts["taskmanager_restarts"] == 1, f"TaskManager restarted {facts['taskmanager_restarts']} time(s), not once"
+    else:  # jobmanager_restart: a resubmitted job must start at the group's committed offsets
         first, second = facts["jobs"]
-        before = [a for a in attempts if a[0] == first]
-        later = [a for a in attempts if a[0] == second]
-    # Applied after the checkpoint was acknowledged, so certainly beyond the restored offsets.
-    exposed = [a for a in before if a[2] in ("applied", "ledger_only") and a[3].timestamp() > ack]
-    reapplied = [a for a in later if a[2] in NOOPS]
-    out.update({"applied_after_checkpoint": len(exposed), "reapplied_as_noops": len(reapplied),
-                "min_noop_reapplications": rec["min_noop_reapplications"]})
-    assert len(exposed) >= rec["min_noop_reapplications"], \
-        f"only {len(exposed)} events applied after checkpoint {facts['checkpoint']['id']}: the failure did not land as planned"
-    assert len(reapplied) >= len(exposed), f"{len(reapplied)} no-ops for {len(exposed)} events past the checkpoint"
+        committed = {int(p): o for p, o in facts["committed_offsets"].items()}
+        before = [r for r in rows if r["job"] == first]
+        later = [r for r in rows if r["job"] == second]
+        resume = lambda r: r["offset"] >= committed[r["partition"]]  # noqa: E731
+        starts = {p: min(r["offset"] for r in later if r["partition"] == p) for p in {r["partition"] for r in later}}
+        wrong_start = {p: (o, committed[p]) for p, o in starts.items() if o != committed[p]}
+        assert not wrong_start, f"the resubmitted job did not start at the committed offsets: {wrong_start}"
+        out["committed_offsets"] = committed
+    out.update(assert_resumed(before, later, ack_s, resume, rec))
     return out
 
 
@@ -258,11 +303,13 @@ def check_generated(db, seed, count, manifest_path, report_path, samples_path, o
     from producer import generator
 
     emissions = generator.generate(seed, count)
-    manifest = json.loads(Path(manifest_path).read_bytes())
-    outage = json.loads(Path(outage_path).read_bytes())
-    # Only samples from the stop request until 10 s after PostgreSQL was back count as "during".
-    samples = [x for x in (json.loads(line) for line in Path(samples_path).read_bytes().split(b"\n") if line.strip())
-               if outage["stop_requested_ms"] <= x["at_ms"] <= outage["started_ms"] + 10_000]
+    manifest = read_json(manifest_path)
+    outage = read_json(outage_path)
+    every = [canonical.parse(line, canonical.MAX_FILE_BYTES, allow_floats=True)
+             for line in Path(samples_path).read_bytes().split(b"\n") if line.strip()]
+    # Before the stop request is the baseline; [stop request, PostgreSQL back] is the outage.
+    pre = [x for x in every if x["at_ms"] < outage["stop_requested_ms"]]
+    samples = [x for x in every if outage["stop_requested_ms"] <= x["at_ms"] <= outage["started_ms"]]
     report = Report(generated={"seed": seed, "count": count}, stream_db=db, outage=outage)
     record = report.record
     digests = {}
@@ -278,12 +325,23 @@ def check_generated(db, seed, count, manifest_path, report_path, samples_path, o
             return {"ledger_rows": len(got), "distinct_coordinates": len(coords)}
 
         def outage_seen():
-            retries = max((x.get("ledger_retries") or 0) for x in samples)
+            """Compared with the samples before the stop request, not with zero (KTD50). The
+            retry counter is per task attempt, so the outage's retries are its rise from the last
+            pre-stop value; when retries run out the task fails and restarts (RESTARTING)."""
+            assert pre, "no sample before the stop request: no baseline"
+            assert samples, "no sample during the outage"
+            base_pressure = max((x.get("source_back_pressured_ms_per_s") or 0) for x in pre)
+            base_retries = pre[-1].get("ledger_retries") or 0
             pressure = max((x.get("source_back_pressured_ms_per_s") or 0) for x in samples)
-            assert retries > 0, "the sink retry counter never rose during the outage"
-            assert pressure > 0, "the source never reported backpressure during the outage"
-            return {"max_ledger_retries": retries, "max_source_back_pressured_ms_per_s": pressure,
-                    "samples": len(samples), "sample_errors": sum("error" in x for x in samples)}
+            retries = max((x.get("ledger_retries") or 0) for x in samples)
+            assert retries - base_retries > 0, f"ledgerRetries did not rise during the outage ({base_retries} -> {retries})"
+            assert pressure > base_pressure, f"backpressure {pressure} ms/s is not above the pre-stop {base_pressure}"
+            states = [x.get("job_state") for x in samples]
+            return {"pre_stop_samples": len(pre), "outage_samples": len(samples),
+                    "pre_stop_max_back_pressured_ms_per_s": base_pressure, "max_back_pressured_ms_per_s": pressure,
+                    "pre_stop_ledger_retries": base_retries, "max_ledger_retries": retries,
+                    "ledger_retries_delta": retries - base_retries,
+                    "restarting_samples": states.count("RESTARTING"), "sample_errors": sum("error" in x for x in samples)}
 
         record("no_event_lost", no_event_lost)
         record("retries_and_backpressure_during_outage", outage_seen)
@@ -311,6 +369,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("refs").add_argument("scenario", choices=scenarios.names())
+    p = sub.add_parser("group-offsets")
+    p.add_argument("group")
+    p.add_argument("topic")
     p = sub.add_parser("merge-manifests")
     p.add_argument("out")
     p.add_argument("inputs", nargs="+")
@@ -344,6 +405,9 @@ def main(argv=None):
     for a in ("manifest", "report", "samples", "outage"):
         p.add_argument(a)
     args = parser.parse_args(argv)
+    if args.command == "group-offsets":
+        group_offsets(args.group, args.topic)
+        return 0
     if args.command == "refs":
         refs(args.scenario)
         return 0

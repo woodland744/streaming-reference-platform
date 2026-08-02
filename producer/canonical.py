@@ -71,15 +71,22 @@ def _check_tree(value):
             raise InvalidJson("lone surrogate in a string")
 
 
-def parse(raw, max_bytes=MAX_EVENT_BYTES):
-    """Parse bytes into dicts, lists, str, int, bool and None, or raise InvalidJson."""
+def _float(text):
+    return float(text)
+
+
+def parse(raw, max_bytes=MAX_EVENT_BYTES, allow_floats=False):
+    """Parse bytes into dicts, lists, str, int, bool and None, or raise InvalidJson.
+
+    allow_floats keeps finite floats for JSON that is never hashed (Flink REST responses,
+    metric samples); every other rule still applies (KTD50)."""
     if len(raw) > max_bytes:
         raise InvalidJson(f"input of {len(raw)} bytes exceeds {max_bytes}")
     if raw.startswith(b"\xef\xbb\xbf"):
         raise InvalidJson("byte order mark")
     try:
         text = raw.decode("utf-8")
-        value = json.loads(text, object_pairs_hook=_unique_keys, parse_float=_no_float,
+        value = json.loads(text, object_pairs_hook=_unique_keys, parse_float=_float if allow_floats else _no_float,
                            parse_int=_safe_int, parse_constant=_no_constant)
     except InvalidJson:
         raise

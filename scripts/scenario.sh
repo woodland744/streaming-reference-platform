@@ -58,6 +58,8 @@ restarts() { docker inspect -f '{{.RestartCount}}' "$(compose ps -q "$1")"; }
 job=""
 jobs=()
 topic_created=0
+postgres_stopped=0
+sampler=""
 
 # Cancel every running job of this run: by JobID when known, otherwise by name in `flink list`.
 cancel_job() {
@@ -74,6 +76,16 @@ cancel_job() {
 # deleted only if this run created it. If a job cannot be cancelled, nothing is dropped.
 cleanup() {
   status=$?
+  # An interrupted outage run must not leave PostgreSQL down or its sampler running.
+  if [ -n "$sampler" ] && kill -0 "$sampler" 2> /dev/null; then
+    kill "$sampler" 2> /dev/null || true
+    wait "$sampler" 2> /dev/null || true
+  fi
+  if [ "$postgres_stopped" = 1 ]; then
+    compose --profile core up -d --wait --wait-timeout 300 postgres >> "$out/postgres-start.log" 2>&1 || status=1
+    echo "scenario $label: restarted PostgreSQL after an interrupted outage; its baseline was not accepted" >&2
+    status=1
+  fi
   if ! cancel_job; then
     echo "scenario $label: could not cancel this run's jobs; keeping $db and $topic (see $out/cancel.log)" >&2
     exit 1
@@ -144,14 +156,17 @@ case "$kind" in
   crash)
     # 40 events, then a completed checkpoint; the rest makes the sink halt the TaskManager after
     # commit 50 (fault on), between that checkpoint and the next. restart: on-failure brings it back.
-    tm_before=$(restarts flink-taskmanager)
     produce_until_checkpoint "$checkpoint_before" "$checkpoint_before_index"
+    # The TaskManager's identity and memory.events just before the halt discards its cgroup.
+    bash scripts/stack_baseline.sh pre-action flink-taskmanager "$out/pre-taskmanager.txt" > "$out/pre-action.log" 2>&1
+    tm_before=$(restarts flink-taskmanager)
     produce manifest-2.json "$scenario" --from-ref "$checkpoint_before"
     steps wait-count "$db" "$total" > "$out/wait-2.log" 2>&1
     tm_after=$(restarts flink-taskmanager)
-    if [ "$tm_after" != "$tm_before" ]; then
+    if [ "$fault" = on ]; then
+      # Exactly one restart-policy restart of the same container, or accept refuses.
       bash scripts/stack_baseline.sh accept flink-taskmanager "scenario $label run $run: injected halt" \
-        > "$out/baseline-accept.log" 2>&1
+        "$out/pre-taskmanager.txt" 1 > "$out/baseline-accept.log" 2>&1
     fi
     printf '{"checkpoint": %s, "taskmanager_restarts": %s, "jobs": ["%s"], "fault": "%s"}\n' \
       "$(cat "$out/checkpoint.json")" "$((tm_after - tm_before))" "$job" "$fault" > "$out/recovery-facts.json"
@@ -168,22 +183,20 @@ case "$kind" in
     produce_until_checkpoint "$checkpoint_before" "$checkpoint_before_index"
     produce manifest-2.json "$scenario" --from-ref "$checkpoint_before" --to-ref "$restart_before"
     steps wait-count "$db" "$restart_before_index" > "$out/wait-2.log" 2>&1
-    tm_before=$(restarts flink-taskmanager)
+    # Where the resubmitted job must start, and the JobManager's state before its cgroup goes.
+    steps group-offsets "$group" "$topic" > "$out/committed-offsets.json" 2> "$out/group-offsets.log"
+    bash scripts/stack_baseline.sh pre-action flink-jobmanager "$out/pre-jobmanager.txt" > "$out/pre-action.log" 2>&1
     compose restart flink-jobmanager > "$out/jobmanager-restart.log" 2>&1
     compose --profile core up -d --wait --wait-timeout 300 >> "$out/jobmanager-restart.log" 2>&1
     bash scripts/stack_baseline.sh accept flink-jobmanager "scenario $label run $run: JobManager restart" \
-      > "$out/baseline-accept.log" 2>&1
-    if [ "$(restarts flink-taskmanager)" != "$tm_before" ]; then
-      bash scripts/stack_baseline.sh accept flink-taskmanager "scenario $label run $run: TaskManager restarted with the JobManager" \
-        >> "$out/baseline-accept.log" 2>&1
-    fi
+      "$out/pre-jobmanager.txt" 0 > "$out/baseline-accept.log" 2>&1
     job=""
     # shellcheck disable=SC2046
     submit resubmit.log --group "$group" $(steps job-args "$scenario" 2>> "$out/job-args.log")
     produce manifest-3.json "$scenario" --from-ref "$restart_before"
     steps wait-count "$db" "$total" > "$out/wait-3.log" 2>&1
-    printf '{"checkpoint": %s, "jobs": ["%s", "%s"]}\n' "$(cat "$out/checkpoint.json")" "$first" "$job" \
-      > "$out/recovery-facts.json"
+    printf '{"checkpoint": %s, "jobs": ["%s", "%s"], "committed_offsets": %s}\n' "$(cat "$out/checkpoint.json")" \
+      "$first" "$job" "$(cat "$out/committed-offsets.json")" > "$out/recovery-facts.json"
     cancel_job
     dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
       "$out/manifest-2.json" "$out/manifest-3.json" > "$out/merge.log" 2>&1
@@ -219,19 +232,23 @@ case "$kind" in
     # after PostgreSQL returns every event is applied (R13).
     produce manifest-1.json --generated "$OUTAGE_SEED" "$OUTAGE_COUNT" --to-index "$OUTAGE_BEFORE"
     steps wait-count "$db" "$OUTAGE_BEFORE" > "$out/wait-1.log" 2>&1
-    steps sample-metrics "$job" 120 > "$out/metric-samples.jsonl" 2> "$out/sampler.log" &
+    steps sample-metrics "$job" 130 > "$out/metric-samples.jsonl" 2> "$out/sampler.log" &
     sampler=$!
-    sleep 4
+    sleep 12  # pre-stop samples: the baseline the outage is compared with
+    bash scripts/stack_baseline.sh pre-action postgres "$out/pre-postgres.txt" > "$out/pre-action.log" 2>&1
     stop_ms=$(date +%s%3N)
+    postgres_stopped=1
     compose stop postgres > "$out/postgres-stop.log" 2>&1
     produce manifest-2.json --generated "$OUTAGE_SEED" "$OUTAGE_COUNT" --from-index "$OUTAGE_BEFORE"
     sleep 30
     compose --profile core up -d --wait --wait-timeout 300 postgres > "$out/postgres-start.log" 2>&1
+    postgres_stopped=0
     start_ms=$(date +%s%3N)
     printf '{"stop_requested_ms": %s, "started_ms": %s}\n' "$stop_ms" "$start_ms" > "$out/outage.json"
     bash scripts/stack_baseline.sh accept postgres "scenario $label run $run: PostgreSQL outage" \
-      > "$out/baseline-accept.log" 2>&1
+      "$out/pre-postgres.txt" 0 > "$out/baseline-accept.log" 2>&1
     wait "$sampler"
+    sampler=""
     steps wait-count "$db" "$OUTAGE_COUNT" --timeout 600 > "$out/wait-2.log" 2>&1
     cancel_job
     dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
