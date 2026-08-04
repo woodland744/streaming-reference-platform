@@ -78,7 +78,8 @@ FUNCTIONS = {"ingest.apply_event(bytea,text,text,jsonb,text,integer,bigint)": {"
              "ingest.reject_contract(bytea,text,text,integer,bigint)": {"ingest_writer", "loader"},
              "ingest.digests()": {"ingest_writer", "loader", "warehouse_runner", "observer"},
              "ingest.canonical_v1(jsonb,text[])": set(),
-             "ingest.stamp_attempt()": set()}
+             "ingest.stamp_attempt()": set(),
+             "ops.seal_manifest(text,text)": {"warehouse_runner"}}
 
 
 def test_table_grant_matrix_is_exactly_the_plan(db):
@@ -102,10 +103,12 @@ def test_security_definer_functions_resolve_pg_temp_last(db):
     with db.connect() as su:
         rows = dict(su.execute(
             "SELECT p.proname, p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-            "WHERE n.nspname = 'ingest' AND p.prosecdef").fetchall())
-    assert set(rows) == {"apply_event", "reject_contract", "digests"}
+            "WHERE n.nspname IN ('ingest', 'ops') AND p.prosecdef").fetchall())
+    assert set(rows) == {"apply_event", "reject_contract", "digests", "seal_manifest"}
     for name, config in rows.items():
-        assert "search_path=pg_catalog, ingest, pg_temp" in config, (name, config)
+        paths = [c for c in config if c.startswith("search_path=")]
+        assert len(paths) == 1 and paths[0].startswith("search_path=pg_catalog, ") \
+            and paths[0].endswith(", pg_temp"), (name, config)
 
 
 def test_no_login_role_can_create_temporary_objects(db):

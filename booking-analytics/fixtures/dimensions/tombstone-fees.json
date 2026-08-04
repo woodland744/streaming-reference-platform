@@ -1,0 +1,71 @@
+{
+  "scenario": "tombstone-fees",
+  "revisions": [
+    {
+      "dimension_name": "customer",
+      "natural_key": "C1",
+      "revision": 1,
+      "valid_from": "2025-01-01T00:00:00.000000Z",
+      "recorded_at": "2025-01-01T00:00:00.000000Z",
+      "attributes": {
+        "segment": "leisure"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "customer",
+      "natural_key": "C2",
+      "revision": 1,
+      "valid_from": "2025-01-01T00:00:00.000000Z",
+      "recorded_at": "2025-01-01T00:00:00.000000Z",
+      "attributes": {
+        "segment": "business"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "property",
+      "natural_key": "P1",
+      "revision": 1,
+      "valid_from": "2025-01-01T00:00:00.000000Z",
+      "recorded_at": "2025-01-01T00:00:00.000000Z",
+      "attributes": {
+        "region": "north"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "property",
+      "natural_key": "P2",
+      "revision": 1,
+      "valid_from": "2025-01-01T00:00:00.000000Z",
+      "recorded_at": "2025-01-01T00:00:00.000000Z",
+      "attributes": {
+        "region": "south"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "property",
+      "natural_key": "P3",
+      "revision": 1,
+      "valid_from": "2026-09-02T00:00:00.000000Z",
+      "recorded_at": "2026-09-02T00:00:00.000000Z",
+      "attributes": {
+        "region": "east"
+      },
+      "phase": 1
+    },
+    {
+      "dimension_name": "property",
+      "natural_key": "P3",
+      "revision": 2,
+      "valid_from": "2026-08-01T00:00:00.000000Z",
+      "recorded_at": "2026-09-03T00:00:00.000000Z",
+      "attributes": {
+        "region": "east"
+      },
+      "phase": 2
+    }
+  ]
+}

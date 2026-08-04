@@ -1,0 +1,18 @@
+version: 2
+
+sources:
+  - name: ingest
+    schema: ingest
+    tables:
+      - name: ledger
+  - name: source
+    schema: source
+    tables:
+      - name: dimension_revision
+      - name: fee_entry
+  - name: ops
+    schema: ops
+    tables:
+      - name: manifest_ledger
+      - name: manifest_dimension
+      - name: manifest_fee

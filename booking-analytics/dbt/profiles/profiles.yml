@@ -1,0 +1,13 @@
+# Connects as warehouse_runner (KTD8): reads ingest, source and ops, owns wh.
+booking_analytics:
+  target: local
+  outputs:
+    local:
+      type: postgres
+      host: "{{ env_var('PGHOST', 'postgres') }}"
+      port: 5432
+      user: warehouse_runner
+      password: "{{ env_var('SRP_WAREHOUSE_RUNNER_PASSWORD', 'warehouse_runner-local') }}"
+      dbname: "{{ env_var('SRP_DBNAME', 'booking') }}"
+      schema: wh
+      threads: 1

@@ -70,7 +70,7 @@ class FixtureContractTest {
     try (Stream<Path> paths = Files.list(SCENARIOS)) {
       files = paths.filter(p -> p.toString().endsWith(".json")).sorted().toList();
     }
-    assertEquals(16, files.size(), "scenario files under " + SCENARIOS);
+    assertEquals(17, files.size(), "scenario files under " + SCENARIOS);
     List<DynamicTest> tests = new ArrayList<>();
     for (Path file : files) {
       Map<String, Object> scenario = read(file);

@@ -1,0 +1,92 @@
+"""Run manifests (KTD9, KTD51): ops.seal_manifest captures every input in one snapshot, only
+inside REPEATABLE READ, with a hash over the sorted lists; manifests are append-only."""
+
+import hashlib
+
+import psycopg
+import pytest
+
+from ingest_helpers import apply, envelope
+
+MANIFESTS = ["ops.manifest_ledger", "ops.manifest_dimension", "ops.manifest_fee"]
+
+
+def add_inputs(db, fee_id="F1"):
+    with db.connect("loader") as conn:
+        apply(conn, envelope(f"e-{fee_id}", f"B-{fee_id}", 1, event_type="booking_created"))
+        conn.execute("INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
+                     "recorded_at, attributes, content_hash) VALUES ('customer', %s, 1, now(), now(), '{}', %s)",
+                     (fee_id, "1" * 64))
+        conn.execute("INSERT INTO source.fee_entry (fee_entry_id, booking_id, property_id, entry_type, fee_minor, "
+                     "currency, effective_at, content_hash) VALUES (%s, 'B', 'P1', 'earned', 1, 'EUR', now(), %s)",
+                     (fee_id, "2" * 64))
+
+
+def seal(conn, run_id):
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        return conn.execute("SELECT ops.seal_manifest(%s, 'fixture')", (run_id,)).fetchone()[0]
+
+
+def expected_hash(su):
+    ledger = su.execute("SELECT event_id || '|' || envelope_hash FROM ingest.ledger ORDER BY event_id").fetchall()
+    dims = su.execute("SELECT load_seq || '|' || content_hash FROM source.dimension_revision ORDER BY load_seq").fetchall()
+    fees = su.execute("SELECT load_seq || '|' || content_hash FROM source.fee_entry ORDER BY load_seq").fetchall()
+    text = "\n".join(["\n".join(r for (r,) in ledger), "--", "\n".join(r for (r,) in dims), "--",
+                      "\n".join(r for (r,) in fees)])
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_seal_captures_every_input_and_hashes_the_sorted_lists(db):
+    add_inputs(db)
+    with db.connect("warehouse_runner") as wh, db.connect() as su:
+        first = seal(wh, "run-1")
+        assert first == expected_hash(su)
+        assert su.execute("SELECT ledger_rows, dimension_rows, fee_rows FROM ops.run WHERE run_id = 'run-1'") \
+            .fetchone() == (1, 1, 1)
+        add_inputs(db, "F2")
+        second = seal(wh, "run-2")
+        assert second == expected_hash(su) and second != first
+        counts = [su.execute(f"SELECT count(*) FILTER (WHERE run_id = 'run-1'), count(*) FILTER (WHERE run_id = 'run-2') "
+                             f"FROM {t}").fetchone() for t in MANIFESTS]
+        assert counts == [(1, 2)] * 3
+
+
+def test_seal_needs_repeatable_read(db):
+    with db.connect("warehouse_runner") as wh:
+        with pytest.raises(psycopg.errors.InvalidTransactionState, match="REPEATABLE READ"):
+            wh.execute("SELECT ops.seal_manifest('run-1', 'fixture')")
+        assert wh.execute("SELECT count(*) FROM ops.run").fetchone()[0] == 0
+
+
+def test_a_bad_run_id_is_refused_without_echoing_it(db):
+    canary = "zz-canary-" + chr(0x2028)
+    with db.connect("warehouse_runner") as wh:
+        with pytest.raises(psycopg.errors.CheckViolation) as raised:
+            seal(wh, canary)
+        assert "canary" not in str(raised.value) and "canary" not in (raised.value.diag.message_detail or "")
+        assert "run_id must match" in str(raised.value)
+        seal(wh, "ok_run-1")  # control: a valid id seals
+
+
+def test_runner_reads_but_cannot_write_runs_directly(db):
+    with db.connect("warehouse_runner") as wh:
+        for statement in ("INSERT INTO ops.run (run_id, mode, manifest_hash, ledger_rows, dimension_rows, fee_rows) "
+                          "VALUES ('r', 'full', repeat('0', 64), 0, 0, 0)",
+                          "INSERT INTO ops.manifest_fee VALUES ('r', 1, repeat('0', 64))"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                wh.execute(statement)
+        assert wh.execute("SELECT count(*) FROM ops.run").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("table", MANIFESTS)
+def test_manifests_are_append_only(db, table):
+    add_inputs(db)
+    with db.connect("warehouse_runner") as wh:
+        seal(wh, "run-1")
+    with db.connect() as su:
+        su.execute("SET ROLE srp_owner")
+        for statement in (f"UPDATE {table} SET run_id = run_id", f"DELETE FROM {table}", f"TRUNCATE {table}"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
+                with su.transaction():
+                    su.execute(statement)

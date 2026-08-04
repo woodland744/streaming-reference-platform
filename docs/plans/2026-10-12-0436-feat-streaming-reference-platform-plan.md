@@ -350,6 +350,32 @@ All KTDs were decided by team lead (autonomous).
   - **Parsing:** manifests, facts, samples and Flink REST responses go through the safe parser (`allow_floats` for REST and samples, which are never hashed).
   - **Audit hook:** site-packages no longer counts as standard library, and `marshal.load(s)`, `code.__new__` and `ctypes` events are stopped unless the frozen import system or the standard library calls them; controls cover `runpy` of a site-packages file and `marshal.loads`.
   - **Tests:** `tests/db/test_recovery_checks.py` reaches every failure branch of `recovery_checks` and `replay_verify` on seeded databases.
+- KTD51. **Run manifests are sealed by a database function (U9 until U13).** Decided by implementer (autonomous), M4. Migration 0006 adds `ops.run` and the append-only `ops.manifest_ledger` (event_id, envelope hash), `ops.manifest_dimension` and `ops.manifest_fee` (load_seq, content hash). `ops.seal_manifest(run_id, mode)` is SECURITY DEFINER with `search_path = pg_catalog, ops, pg_temp`, refuses to run outside REPEATABLE READ, checks `run_id` against `^[A-Za-z0-9_-]{1,64}$` without echoing it, and stores the SHA-256 of the sorted lists. `warehouse_runner` can execute it and read the tables, nothing else. Staging joins each source on its key and hash, so a run sees exactly its manifest. `base_run_id` and the run state machine come with U13; the M4 harness seals with mode `fixture`.
+- KTD52. **A `run_scoped` materialization instead of dbt's incremental `delete+insert`.** Decided by implementer (autonomous), M4; this carries out KTD9's intent without one of its mechanics. dbt-postgres stages incremental `delete+insert` through a temporary table, but no login role may create temporary objects (KTD44, `test_no_login_role_can_create_temporary_objects`). Granting TEMPORARY to `warehouse_runner` was rejected because it would weaken KTD44. Instead, `macros/run_scoped.sql` does the following:
+  - On the first build it creates the table.
+  - On later builds it deletes the run's rows and inserts them again in the model's one transaction.
+  - It fails when the model's columns differ from the table's.
+  - Every model selects only its run's rows from its parents (`this_run`). `run_id` is checked with `re.fullmatch` before it is used as a literal, so no SQL runs for a bad one.
+- KTD53. **Model rules that the requirements leave open.** Decided by implementer (autonomous), M4. Each one is recorded in the model that implements it.
+  - **Dimension history:** per (key, `valid_from`) the highest revision wins, and a tie goes to the first committed revision.
+  - **Fee entry conflicts:** for each `fee_entry_id`, the first committed content wins and every later one is `fee_entry_conflict`.
+  - **Staging and mismatches:**
+    - A reversal is staged only when the id it references is absent from the manifest.
+    - A referenced entry that is not earned, or is in another currency, makes the reversal `reversal_mismatch`. Booking and property are not compared, because the requirement names only currency.
+  - **Over-reversal:** reversals of one parent are taken in their own commit order. Staged reversals are neither in `fct_booking_fee` nor in the marts.
+  - **Unresolved booking:** a fee whose booking is missing is kept, with `booking_resolved = false` and an unresolved `fee_booking` key.
+  - **Unresolved property:** a fee whose property has no version at `effective_at` gets the unknown region and an unresolved `property` key with `as_of = effective_at`, referenced by the fee entry.
+  - **Deleted bookings:** they keep their tombstone row in `fct_booking` and their fees. They count in no `mart_booking_daily` group, and a group with only deleted bookings has no row.
+  - **Dates:** they are `(ts AT TIME ZONE 'UTC')::date`.
+- KTD54. **The M4 oracle harness and a seventeenth scenario.** Decided by implementer (autonomous), M4. `tests/analytics/test_models_vs_oracle.py` handles each analytics scenario phase by phase:
+  - It loads the phase with the fixture loader, seals run `<scenario>-p<phase>`, runs `dbt build` (dbtRunner, as `warehouse_runner`, with target and log paths in a temporary directory) and compares every expected key except `metrics`, `publication` and `published_phase`, which belong to M5 and M6.
+  - Rows are compared as multisets.
+  - Fee `entry_index` is recovered by walking the fixture entries beside the source rows in load_seq order. An entry that stored no row is a loader retry, which gives `fee_retries`.
+  - Negative controls:
+    - a changed expectation must show up as exactly that row;
+    - each singular test must pass on the built run and fail once its rule is broken in that run's rows;
+    - a bad `run_id` must fail before any SQL, without echoing it.
+  - `tombstone-fees` was added through `author_fixtures.py`, because no analytics fixture covered three of U9's and U10's scenarios: a deleted booking in the facts and marts, a reversal staged in one run and applied in the next, and a fee before its property's first version.
 - KTD33 (renumbered from a duplicate KTD28). **Nested `run_exclusive.sh` calls run under the outer lock.** Decided by implementer (autonomous), M0 review fixes; hardened after the M1 review. The outer call exports `RUN_EXCLUSIVE_HOLDER`. An inner call whose inherited fd 9 is the lock file runs `flock -n 9` on it, which succeeds only because that open file description already holds the lock; with any other fd 9, or none, it opens the lock file and takes the lock normally, so neither the variable nor an fd on the lock file alone can bypass it. That is what lets `make ci` run `check-compose` and `test-py` as exclusive steps of one exclusive run. The dev-running and budget checks still apply to inner calls.
 - KTD34 (renumbered from a duplicate KTD29). **One facts directory per `make` run.** Decided by implementer (autonomous), M0 review fixes. The `facts` target collects only when `$(FACTS)` does not exist yet, so targets in the same run (`make ci`) share one snapshot. `docker_facts.sh` still refuses to overwrite an existing directory.
 

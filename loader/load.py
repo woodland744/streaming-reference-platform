@@ -30,7 +30,7 @@ def apply_bytes(conn, raw, source=ROLE):
                              source)).fetchone()
 
 
-def _content_hash(entry):
+def content_hash(entry):
     return canonical.sha256_hex(canonical.canonical_bytes({k: v for k, v in entry.items() if k != "phase"}))
 
 
@@ -44,7 +44,7 @@ def load_source(conn, name, phase):
                 "recorded_at, attributes, content_hash) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s) "
                 "ON CONFLICT (dimension_name, natural_key, revision, content_hash) DO NOTHING",
                 (d["dimension_name"], d["natural_key"], d["revision"], d["valid_from"], d["recorded_at"],
-                 json.dumps(d["attributes"]), _content_hash(d)))
+                 json.dumps(d["attributes"]), content_hash(d)))
     for f in scenarios.load_analytics(name, "fees")["entries"]:
         if f["phase"] == phase:
             conn.execute(
@@ -52,7 +52,7 @@ def load_source(conn, name, phase):
                 "currency, effective_at, reversed_entry_id, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (fee_entry_id, content_hash) DO NOTHING",
                 (f["fee_entry_id"], f["booking_id"], f["property_id"], f["entry_type"], f["fee_minor"],
-                 f["currency"], f["effective_at"], f["reversed_entry_id"], _content_hash(f)))
+                 f["currency"], f["effective_at"], f["reversed_entry_id"], content_hash(f)))
 
 
 def load_emissions(conn, emissions):

@@ -14,7 +14,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
-	evidence-header ci lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario dbt-build test-dashboard slo-run demo verify analytics-demo \
+	evidence-header ci lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario analytics-oracle dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -111,6 +111,12 @@ scenarios-m3:
 	$(MAKE) scenario SCENARIO=jobmanager-restart
 	$(MAKE) scenario SCENARIO=db-outage
 	$(MAKE) scenario SCENARIO=replay
+
+# M4 (U9, U10): every analytics scenario built phase by phase with dbt and compared with its
+# oracle; the per-scenario comparison is kept as evidence.
+analytics-oracle: stop-extras up-core
+	$(EXCLUSIVE) analytics-oracle -- $(DEV) env SRP_M4_COMPARE_DIR=docs/evidence/raw/m4/compare \
+		python -m pytest -v tests/analytics tests/db/test_manifest.py
 
 dbt-build test-dashboard slo-run demo verify analytics-demo warehouse-run warehouse-backfill benchmark-query:
 	$(NOT_YET)
