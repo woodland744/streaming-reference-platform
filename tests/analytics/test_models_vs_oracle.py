@@ -94,6 +94,8 @@ def test_rebuilding_a_run_replaces_its_rows_and_keeps_other_runs(db, tmp_path):
      "UPDATE wh.mart_fee_daily SET net_fee_minor = net_fee_minor + 1 WHERE run_id = %(run)s"),
     ("fee_rules",
      "UPDATE wh.fct_booking_fee SET fee_minor = -900 WHERE run_id = %(run)s AND fee_entry_id = 'fr-F6'"),
+    ("unique_grain_per_run",
+     "INSERT INTO wh.fct_booking SELECT * FROM wh.fct_booking WHERE run_id = %(run)s"),
 ])
 def test_singular_tests_fail_on_broken_rows(db, tmp_path, test_name, corrupt):
     """Negative controls: each singular test passes on the built run and fails once its rule is
