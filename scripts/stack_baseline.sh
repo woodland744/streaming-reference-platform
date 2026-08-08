@@ -18,6 +18,9 @@
 #                             PRE; then take its identity and log the reason
 # The baseline is docs/evidence/raw/.stack-baseline; docker_facts.sh copies it into each facts dir.
 set -euo pipefail
+# Command substitutions keep set -e (KTD55); a function called from if, &&, || or ! does not,
+# so such calls go through ( set -e; ... ) with the status read outside the condition.
+shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 baseline="$repo/docs/evidence/raw/.stack-baseline"
@@ -93,8 +96,9 @@ case "${1:-}" in
     out=${3:?usage: pre-action SERVICE OUT}
     current=$(snapshot | awk -v s="$service" '$1 == s')
     [ -n "$current" ] || fail "$service is not running"
-    [ "$current" = "$(entry "$service" "$baseline")" ] || \
-      fail "$service is '$current', not its baseline '$(entry "$service" "$baseline")'; an unexplained change came first"
+    recorded=$(entry "$service" "$baseline")
+    [ "$current" = "$recorded" ] || \
+      fail "$service is '$current', not its baseline '$recorded'; an unexplained change came first"
     events=$(cgroup_events "$service")
     [ "$events" = "max 0 oom 0 oom_kill 0" ] || fail "$service memory.events before the deliberate action: $events"
     printf '%s\n%s\n' "$current" "$events" > "$out"
@@ -105,7 +109,8 @@ case "${1:-}" in
     pre_file=${4:?usage: accept SERVICE REASON PRE DELTA}
     delta=${5:?usage: accept SERVICE REASON PRE DELTA}
     read -r _ pre_id pre_started pre_restarts < "$pre_file"
-    [ "$(entry "$service" "$baseline")" = "$service $pre_id $pre_started $pre_restarts" ] || \
+    recorded=$(entry "$service" "$baseline")
+    [ "$recorded" = "$service $pre_id $pre_started $pre_restarts" ] || \
       fail "the baseline for $service changed since pre-action"
     current=$(snapshot | awk -v s="$service" '$1 == s')
     [ -n "$current" ] || fail "$service is not running"
@@ -116,7 +121,9 @@ case "${1:-}" in
       fail "$service restarted $((restarts - pre_restarts)) time(s) by policy, expected $delta"
     { awk -v s="$service" '$1 != s' "$baseline"; echo "$current"; } | sort > "$baseline.new"
     mv "$baseline.new" "$baseline"
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) accepted $current (pre: $(tail -n 1 "$pre_file")): $reason" >> "$accepted" ;;
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    pre_line=$(tail -n 1 "$pre_file")
+    echo "$now accepted $current (pre: $pre_line): $reason" >> "$accepted" ;;
   *)
     echo "usage: stack_baseline.sh snapshot | up PROFILE_ARGS... | pre-action SERVICE OUT | accept SERVICE REASON PRE DELTA" >&2
     exit 2 ;;

@@ -1,6 +1,11 @@
 # Command surface (U2). Everything runs in containers; the host needs Docker, Compose and git.
 # Scripts are called through their interpreter because the workspace mount drops exec bits.
 
+# Recipes run in bash with errexit and pipefail. A command substitution inside an argument is
+# not checked even then, so a recipe assigns it to a variable first (KTD55).
+SHELL := bash
+.SHELLFLAGS := -euo pipefail -c
+
 export UID := $(shell id -u)
 export GID := $(shell id -g)
 
@@ -27,11 +32,13 @@ build: job-jar
 # The demo combination: core, analytics and ops (2.90 CPUs, 5056 MiB of limits). Starting
 # goes through run_exclusive.sh too, so it refuses beside a dev run or past the budget.
 up:
-	$(EXCLUSIVE) --starts "$$($(COMPOSE) $(DEMO_PROFILES) config --services | tr '\n' ' ')" up -- \
+	services=$$($(COMPOSE) $(DEMO_PROFILES) config --services | tr '\n' ' '); \
+	$(EXCLUSIVE) --starts "$$services" up -- \
 		bash scripts/stack_baseline.sh up $(DEMO_PROFILES)
 
 up-core:
-	$(EXCLUSIVE) --starts "$$($(COMPOSE) --profile core config --services | tr '\n' ' ')" up-core -- \
+	services=$$($(COMPOSE) --profile core config --services | tr '\n' ' '); \
+	$(EXCLUSIVE) --starts "$$services" up-core -- \
 		bash scripts/stack_baseline.sh up --profile core
 
 down:
@@ -41,7 +48,9 @@ down:
 # first; the list comes from the profiles, so a new service there is stopped too.
 # scripts/run_exclusive.sh still refuses if the running dc containers plus dev exceed the budget.
 stop-extras:
-	$(COMPOSE) --profile analytics --profile ops stop $$($(COMPOSE) --profile analytics --profile ops config --services)
+	services=$$($(COMPOSE) --profile analytics --profile ops config --services); \
+	[ -n "$$services" ]; \
+	$(COMPOSE) --profile analytics --profile ops stop $$services
 
 # One facts directory per make run; targets in the same run (make ci) share it.
 facts:
@@ -59,6 +68,7 @@ test-java: stop-extras
 
 test-host: stop-extras up-core
 	$(EXCLUSIVE) test-host -- bash tests/infra/test_run_exclusive.sh
+	bash tests/infra/test_errexit.sh
 
 evidence-header: stop-extras
 	$(EXCLUSIVE) evidence-header -- $(DEV) python scripts/evidence.py header --postgres \

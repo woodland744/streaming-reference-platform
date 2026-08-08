@@ -16,6 +16,9 @@
 # already holds the lock (flock locks belong to the description, which fd 9 shares with the
 # outer call). Anything else takes the lock normally.
 set -euo pipefail
+# Command substitutions keep set -e (KTD55); a function called from if, &&, || or ! does not,
+# so such calls go through ( set -e; ... ) with the status read outside the condition.
+shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 starts=dev

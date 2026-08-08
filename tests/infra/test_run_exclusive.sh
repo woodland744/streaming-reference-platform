@@ -3,6 +3,9 @@
 # Needs the core profile running (make test-host starts it). Starts its own holder
 # containers and lock holder, and removes only those.
 set -euo pipefail
+# Command substitutions keep set -e (KTD55); a function called from if, &&, || or ! does not,
+# so such calls go through ( set -e; ... ) with the status read outside the condition.
+shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"

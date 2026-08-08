@@ -8,6 +8,9 @@
 # Usage: bash scripts/scenario.sh SCENARIO      FAULT=off runs the crash scenario without its fault
 #                                               (the negative control).
 set -euo pipefail
+# Command substitutions keep set -e (KTD55); a function called from if, &&, || or ! does not,
+# so such calls go through ( set -e; ... ) with the status read outside the condition.
+shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
@@ -38,7 +41,12 @@ replay_id="replay-${run}"
 out="docs/evidence/raw/scenario-${label}-${run}"
 mkdir -p "$out"
 config="scenarios/config/default.json"
-setting() { sed -n "s/^ *\"$1\": *\([0-9]*\),*$/\1/p" "$config"; }
+setting() {  # NAME: the integer setting from the scenario configuration; fails when absent
+  local value
+  value=$(sed -n "s/^ *\"$1\": *\([0-9]*\),*$/\1/p" "$config")
+  [ -n "$value" ] || { echo "scenario: no $1 in $config" >&2; return 1; }
+  echo "$value"
+}
 
 compose() { docker compose "$@"; }
 # Every step reports its own container's cgroup memory peak and limit events on stderr when it
@@ -53,7 +61,11 @@ flink() {  # flink ACTION ARGS...: the -D options must precede the jar and the j
   compose run --rm --no-deps flink-client sh -c "$measured" sh \
     flink "$action" -Drest.address=flink-jobmanager -Drest.port=8081 "$@"
 }
-restarts() { docker inspect -f '{{.RestartCount}}' "$(compose ps -q "$1")"; }
+restarts() {
+  local id
+  id=$(compose ps -q "$1")
+  docker inspect -f '{{.RestartCount}}' "$id"
+}
 
 job=""
 jobs=()
@@ -86,7 +98,12 @@ cleanup() {
     echo "scenario $label: restarted PostgreSQL after an interrupted outage; its baseline was not accepted" >&2
     status=1
   fi
-  if ! cancel_job; then
+  # cancel_job may not run as the condition of the if: set -e would be off inside it (KTD55).
+  set +e
+  ( set -e; cancel_job )
+  cancel_status=$?
+  set -e
+  if [ "$cancel_status" -ne 0 ]; then
     echo "scenario $label: could not cancel this run's jobs; keeping $db and $topic (see $out/cancel.log)" >&2
     exit 1
   fi
@@ -112,9 +129,14 @@ submit() {  # submit LOG EXTRA_ARGS...: submits the job and appends its JobID to
   echo "scenario $label: job $job ($log)"
 }
 default_args() {
-  echo "--window-size-ms $(setting window_size_ms) --watermark-delay-ms $(setting watermark_delay_ms)" \
-       "--allowed-lateness-ms $(setting allowed_lateness_ms) --idle-timeout-ms $(setting idle_timeout_ms)" \
-       "--checkpoint-interval-ms $(setting checkpoint_interval_ms)"
+  local window delay lateness idle interval
+  window=$(setting window_size_ms)
+  delay=$(setting watermark_delay_ms)
+  lateness=$(setting allowed_lateness_ms)
+  idle=$(setting idle_timeout_ms)
+  interval=$(setting checkpoint_interval_ms)
+  echo "--window-size-ms $window --watermark-delay-ms $delay --allowed-lateness-ms $lateness" \
+       "--idle-timeout-ms $idle --checkpoint-interval-ms $interval"
 }
 produce() {  # produce MANIFEST ARGS...
   local manifest=$1
@@ -137,12 +159,17 @@ producer python scripts/stream_scenario.py ensure-topic "$topic" > "$out/topic.l
 topic_created=1
 
 if [ "$kind" = outage ]; then
-  # shellcheck disable=SC2046
-  submit submit.log --group "$group" $(default_args)
+  args=$(default_args)
+  # shellcheck disable=SC2086
+  submit submit.log --group "$group" $args
 else
-  # shellcheck disable=SC2046
-  submit submit.log --group "$group" $(steps job-args "$scenario" --fault "$fault" 2> "$out/job-args.log")
-  eval "$(steps refs "$scenario" 2> "$out/refs.log")"
+  # A substitution inside an argument does not stop the script when it fails, so every step's
+  # output is assigned first (KTD55).
+  args=$(steps job-args "$scenario" --fault "$fault" 2> "$out/job-args.log")
+  # shellcheck disable=SC2086
+  submit submit.log --group "$group" $args
+  refs=$(steps refs "$scenario" 2> "$out/refs.log")
+  eval "$refs"
 fi
 
 case "$kind" in
@@ -168,8 +195,9 @@ case "$kind" in
       bash scripts/stack_baseline.sh accept flink-taskmanager "scenario $label run $run: injected halt" \
         "$out/pre-taskmanager.txt" 1 > "$out/baseline-accept.log" 2>&1
     fi
+    checkpoint=$(cat "$out/checkpoint.json")
     printf '{"checkpoint": %s, "taskmanager_restarts": %s, "jobs": ["%s"], "fault": "%s"}\n' \
-      "$(cat "$out/checkpoint.json")" "$((tm_after - tm_before))" "$job" "$fault" > "$out/recovery-facts.json"
+      "$checkpoint" "$((tm_after - tm_before))" "$job" "$fault" > "$out/recovery-facts.json"
     cancel_job
     dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
       "$out/manifest-2.json" > "$out/merge.log" 2>&1
@@ -191,12 +219,15 @@ case "$kind" in
     bash scripts/stack_baseline.sh accept flink-jobmanager "scenario $label run $run: JobManager restart" \
       "$out/pre-jobmanager.txt" 0 > "$out/baseline-accept.log" 2>&1
     job=""
-    # shellcheck disable=SC2046
-    submit resubmit.log --group "$group" $(steps job-args "$scenario" 2>> "$out/job-args.log")
+    args=$(steps job-args "$scenario" 2>> "$out/job-args.log")
+    # shellcheck disable=SC2086
+    submit resubmit.log --group "$group" $args
     produce manifest-3.json "$scenario" --from-ref "$restart_before"
     steps wait-count "$db" "$total" > "$out/wait-3.log" 2>&1
-    printf '{"checkpoint": %s, "jobs": ["%s", "%s"], "committed_offsets": %s}\n' "$(cat "$out/checkpoint.json")" \
-      "$first" "$job" "$(cat "$out/committed-offsets.json")" > "$out/recovery-facts.json"
+    checkpoint=$(cat "$out/checkpoint.json")
+    committed=$(cat "$out/committed-offsets.json")
+    printf '{"checkpoint": %s, "jobs": ["%s", "%s"], "committed_offsets": %s}\n' "$checkpoint" \
+      "$first" "$job" "$committed" > "$out/recovery-facts.json"
     cancel_job
     dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
       "$out/manifest-2.json" "$out/manifest-3.json" > "$out/merge.log" 2>&1
@@ -218,11 +249,13 @@ case "$kind" in
     job=""
     dev python scripts/recovery_steps.py replay-verify "$db" "$replay_id" "$replay_job" "$out/replay-report.json" \
       > "$out/replay-verify.log" 2>&1
-    # shellcheck disable=SC2046
-    submit resubmit.log --group "$group" $(steps job-args "$scenario" 2>> "$out/job-args.log")
+    args=$(steps job-args "$scenario" 2>> "$out/job-args.log")
+    # shellcheck disable=SC2086
+    submit resubmit.log --group "$group" $args
     steps wait-count "$db" "$total" > "$out/wait-live.log" 2>&1
     sleep 15  # the live job re-reads anything past its committed offsets
-    printf '{"replay": %s}\n' "$(cat "$out/replay-report.json")" > "$out/recovery-facts.json"
+    replay_report=$(cat "$out/replay-report.json")
+    printf '{"replay": %s}\n' "$replay_report" > "$out/recovery-facts.json"
     cancel_job
     dev python scripts/stream_scenario.py check "$db" "$scenario" "$out/emission-manifest.json" "$out/report.json" \
       --recovery "$out/recovery-facts.json" > "$out/check.log" 2>&1 ;;
@@ -257,4 +290,5 @@ case "$kind" in
       "$out/emission-manifest.json" "$out/report.json" "$out/metric-samples.jsonl" "$out/outage.json" \
       > "$out/check.log" 2>&1 ;;
 esac
-echo "scenario $label: $(sed -n 's/^  "status": "\(.*\)",*$/\1/p' "$out/report.json" | tail -n 1)"
+outcome=$(sed -n 's/^  "status": "\(.*\)",*$/\1/p' "$out/report.json" | tail -n 1)
+echo "scenario $label: $outcome"

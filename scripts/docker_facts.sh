@@ -7,6 +7,9 @@
 # plus any container of this compose project, labelled or not.
 # Usage: bash scripts/docker_facts.sh OUT_DIR   (OUT_DIR must not exist yet)
 set -euo pipefail
+# Command substitutions keep set -e (KTD55); a function called from if, &&, || or ! does not,
+# so such calls go through ( set -e; ... ) with the status read outside the condition.
+shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:?usage: docker_facts.sh OUT_DIR}
@@ -28,14 +31,23 @@ for overlay in "$repo"/tests/infra/negative/*.yaml; do
   compose -f "$overlay" --profile '*' config --format json > "$out/negative/$(basename "$overlay" .yaml).json"
 done
 
+# Every fact is read into a variable first: a failing command substitution inside an argument
+# does not stop the script even under set -e, so it would record an empty fact (or a clean tree).
+porcelain=$(git -C "$repo" status --porcelain)
 dirty=false
-[ -n "$(git -C "$repo" status --porcelain)" ] && dirty=true
+[ -z "$porcelain" ] || dirty=true
+commit=$(git -C "$repo" rev-parse HEAD)
+docker_version=$(docker version --format '{{.Server.Version}}')
+compose_version=$(docker compose version --short)
+collected_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+host_uid=$(id -u)
+host_gid=$(id -g)
 {
-  printf '{"uid": %d, "gid": %d, "repo_root": %s, ' "$(id -u)" "$(id -g)" "$(json_str "$repo")"
-  printf '"collected_at": %s, ' "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
-  printf '"git_commit": %s, "git_dirty": %s, ' "$(json_str "$(git -C "$repo" rev-parse HEAD)")" "$dirty"
-  printf '"docker_version": %s, ' "$(json_str "$(docker version --format '{{.Server.Version}}')")"
-  printf '"compose_version": %s}\n' "$(json_str "$(docker compose version --short)")"
+  printf '{"uid": %d, "gid": %d, "repo_root": %s, ' "$host_uid" "$host_gid" "$(json_str "$repo")"
+  printf '"collected_at": %s, ' "$(json_str "$collected_at")"
+  printf '"git_commit": %s, "git_dirty": %s, ' "$(json_str "$commit")" "$dirty"
+  printf '"docker_version": %s, ' "$(json_str "$docker_version")"
+  printf '"compose_version": %s}\n' "$(json_str "$compose_version")"
 } > "$out/host.json"
 
 # The container identity baseline recorded by make up / make up-core (KTD45).
@@ -76,7 +88,10 @@ for id in $ids; do
     procs+="${procs:+, }{\"pid\": $pid, \"name\": $(json_str "$name"), \"uid\": $uid, \"rss_kb\": ${rss:-0}}"
   done < "$cg/cgroup.procs"
   events=$(awk '$1 == "max" || $1 == "oom" || $1 == "oom_kill" {printf "%s\"%s\": %s", (n++ ? ", " : ""), $1, $2}' "$cg/memory.events")
+  memory_max=$(cat "$cg/memory.max")
+  memory_current=$(cat "$cg/memory.current")
+  cpu_max=$(cat "$cg/cpu.max")
   printf '{"service": %s, "container_id": %s, "memory_max": %s, "memory_current": %s, "cpu_max": %s, "memory_events": {%s}, "procs": [%s]}\n' \
-    "$(json_str "$service")" "$(json_str "$id")" "$(json_str "$(cat "$cg/memory.max")")" \
-    "$(cat "$cg/memory.current")" "$(json_str "$(cat "$cg/cpu.max")")" "$events" "$procs" >> "$out/processes.jsonl"
+    "$(json_str "$service")" "$(json_str "$id")" "$(json_str "$memory_max")" \
+    "$memory_current" "$(json_str "$cpu_max")" "$events" "$procs" >> "$out/processes.jsonl"
 done
