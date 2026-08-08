@@ -337,10 +337,11 @@ def fbook(booking, version, status, amount, currency, booked_at, segment, region
             "customer_segment": segment, "property_region": region}
 
 
-def ffee(fee_id, booking, prop, entry_type, minor, currency, effective_at, region, booking_resolved=True):
+def ffee(fee_id, booking, prop, entry_type, minor, currency, effective_at, region, booking_resolved=True,
+         reverses=None):
     return {"fee_entry_id": fee_id, "booking_id": booking, "property_id": prop, "entry_type": entry_type,
             "fee_minor": minor, "currency": currency, "effective_at": ts(effective_at),
-            "property_region": region, "booking_resolved": booking_resolved}
+            "reversed_entry_id": reverses, "property_region": region, "booking_resolved": booking_resolved}
 
 
 def mbook(date, region, currency, bookings, cancelled, active):
@@ -360,11 +361,13 @@ def metric(date_from, date_to, currency, bookings, rate, active, net, display, r
 
 
 def phase(n, publication, *, events, bookings, customers, properties, fees=(), fee_rejections=(), fee_retries=(),
-          staged=(), unresolved=(), mart_booking=(), mart_fee=(), metrics=(), published_phase=None):
+          staged=(), unresolved=(), mart_booking=(), mart_fee=(), metrics=(), published_phase=None,
+          dimension_conflicts=()):
     return {"phase": n, "publication": publication,
             "published_phase": n if published_phase is None and publication == "published" else published_phase,
             "fct_booking_event": list(events), "fct_booking": list(bookings),
             "dim_customer_history": list(customers), "dim_property_history": list(properties),
+            "dimension_conflicts": list(dimension_conflicts),
             "fct_booking_fee": list(fees), "fee_rejections": list(fee_rejections), "fee_retries": list(fee_retries),
             "staged_reversals": list(staged), "unresolved": list(unresolved),
             "mart_booking_daily": list(mart_booking), "mart_fee_daily": list(mart_fee), "metrics": list(metrics)}
@@ -451,9 +454,9 @@ analytics("fee-reversal",
                  bookings=[fbook("FB1", 1, "confirmed", 100000, "EUR", "2026-02-01T10:00:00", "leisure", "north")],
                  customers=BASE_CUSTOMERS, properties=BASE_PROPERTIES,
                  fees=[ffee("fr-F1", "FB1", "P1", "earned", 1000, "EUR", "2026-02-01T10:00:00", "north"),
-                       ffee("fr-F2", "FB1", "P1", "reversal", -200, "EUR", "2026-02-03T00:00:00", "north"),
-                       ffee("fr-F3", "FB1", "P1", "reversal", -300, "EUR", "2026-02-04T00:00:00", "north"),
-                       ffee("fr-F6", "FB1", "P1", "reversal", -500, "EUR", "2026-02-06T00:00:00", "north")],
+                       ffee("fr-F2", "FB1", "P1", "reversal", -200, "EUR", "2026-02-03T00:00:00", "north", reverses="fr-F1"),
+                       ffee("fr-F3", "FB1", "P1", "reversal", -300, "EUR", "2026-02-04T00:00:00", "north", reverses="fr-F1"),
+                       ffee("fr-F6", "FB1", "P1", "reversal", -500, "EUR", "2026-02-06T00:00:00", "north", reverses="fr-F1")],
                  fee_rejections=[{"fee_entry_id": "fr-F4", "entry_index": 3, "reason": "over_reversal"},
                                  {"fee_entry_id": "fr-F5", "entry_index": 4, "reason": "reversal_mismatch"},
                                  {"fee_entry_id": "fr-F3", "entry_index": 5, "reason": "fee_entry_conflict"}],
@@ -633,7 +636,7 @@ analytics("tombstone-fees",
                  fees=[ffee("ds-F3", "DS1", "P1", "earned", 300, "EUR", "2026-08-31T11:00:00", "north"),
                        ffee("ds-F4", "DS2", "P3", "earned", 70, "EUR", "2026-09-01T13:00:00", "east"),
                        ffee("ds-F1", "DS2", "P1", "earned", 500, "EUR", "2026-09-01T12:00:00", "north"),
-                       ffee("ds-F2", "DS2", "P1", "reversal", -100, "EUR", "2026-09-02T09:00:00", "north")],
+                       ffee("ds-F2", "DS2", "P1", "reversal", -100, "EUR", "2026-09-02T09:00:00", "north", reverses="ds-F1")],
                  mart_booking=[mbook("2026-09-01", "north", "EUR", 1, 0, 20000)],
                  mart_fee=[mfee("2026-08-31", "north", "EUR", 300),
                            mfee("2026-09-01", "north", "EUR", 500),
@@ -643,3 +646,87 @@ analytics("tombstone-fees",
                                  {"active_booking_value": "200.00", "net_fee_revenue": "7.70"}),
                           metric("2026-08-31", "2026-08-31", "EUR", 0, None, 0, 300,
                                  {"active_booking_value": "0.00", "net_fee_revenue": "3.00"})])])
+
+# 17 dimension-conflict ------------------------------------------------------------------------
+# Two payloads claim property P1 revision 2. Both are recorded as dimension_conflict and left out
+# of the history, so neither east from 2026-06-01 nor west from 2026-07-01 applies; phase 2's
+# revision 3 then moves P1 to east from 2026-06-01.
+DC_CONFLICTS = [{"dimension_name": "property", "natural_key": "P1", "revision": 2, "entry_index": 2},
+                {"dimension_name": "property", "natural_key": "P1", "revision": 2, "entry_index": 3}]
+DC_CUSTOMERS = [interval("C1", 1, "2025-01-01T00:00:00", OPEN_END, True, segment="leisure")]
+analytics("dimension-conflict",
+          "Two different payloads for the same property revision are a dimension_conflict: both are recorded and neither enters the history, so bookings keep the earlier region; a later revision then applies normally.",
+          ["R16", "R19", "test matrix: SCD boundary/retroactive correction (conflicting identity)"],
+          [ev("e1", "dc-e1", "c", "DC1", 1, "2026-06-10T10:00:00", "2026-06-10T10:00:00", 10000),
+           ev("e2", "dc-e2", "c", "DC2", 1, "2026-07-10T10:00:00", "2026-07-10T10:00:00", 20000, partition=1)],
+          [dim("customer", "C1", 1, "2025-01-01T00:00:00", "2025-01-01T00:00:00", segment="leisure"),
+           dim("property", "P1", 1, "2025-01-01T00:00:00", "2025-01-01T00:00:00", region="north"),
+           dim("property", "P1", 2, "2026-06-01T00:00:00", "2026-06-01T00:00:00", region="east"),
+           dim("property", "P1", 2, "2026-07-01T00:00:00", "2026-07-01T00:00:00", region="west"),
+           dim("property", "P1", 3, "2026-06-01T00:00:00", "2026-08-01T00:00:00", phase=2, region="east")],
+          [],
+          [phase(1, "published",
+                 events=["dc-e1", "dc-e2"],
+                 bookings=[fbook("DC1", 1, "confirmed", 10000, "EUR", "2026-06-10T10:00:00", "leisure", "north"),
+                           fbook("DC2", 1, "confirmed", 20000, "EUR", "2026-07-10T10:00:00", "leisure", "north")],
+                 customers=DC_CUSTOMERS,
+                 properties=[interval("P1", 1, "2025-01-01T00:00:00", OPEN_END, True, region="north")],
+                 dimension_conflicts=DC_CONFLICTS,
+                 mart_booking=[mbook("2026-06-10", "north", "EUR", 1, 0, 10000),
+                               mbook("2026-07-10", "north", "EUR", 1, 0, 20000)],
+                 metrics=[metric("2026-06-01", "2026-07-31", "EUR", 2, (0, 2), 30000, 0,
+                                 {"active_booking_value": "300.00", "net_fee_revenue": "0.00"}, regions=["north"])]),
+           phase(2, "published",
+                 events=["dc-e1", "dc-e2"],
+                 bookings=[fbook("DC1", 1, "confirmed", 10000, "EUR", "2026-06-10T10:00:00", "leisure", "east"),
+                           fbook("DC2", 1, "confirmed", 20000, "EUR", "2026-07-10T10:00:00", "leisure", "east")],
+                 customers=DC_CUSTOMERS,
+                 properties=[interval("P1", 1, "2025-01-01T00:00:00", "2026-06-01T00:00:00", False, region="north"),
+                             interval("P1", 3, "2026-06-01T00:00:00", OPEN_END, True, region="east")],
+                 dimension_conflicts=DC_CONFLICTS,
+                 mart_booking=[mbook("2026-06-10", "east", "EUR", 1, 0, 10000),
+                               mbook("2026-07-10", "east", "EUR", 1, 0, 20000)],
+                 metrics=[metric("2026-06-01", "2026-07-31", "EUR", 2, (0, 2), 30000, 0,
+                                 {"active_booking_value": "300.00", "net_fee_revenue": "0.00"}, regions=["east"])])])
+
+# 18 reversal-attribution ------------------------------------------------------------------------
+# A reversal must match its parent's currency, booking and property. Two earned parents; one
+# reversal names another property, one another booking (both reversal_mismatch); each parent's
+# own reversal is accepted, so net fee revenue never moves between regions.
+analytics("reversal-attribution",
+          "Reversals that name another property or another booking than their parent are reversal_mismatch; reversals of two different parents are applied to their own parent and region.",
+          ["R20", "test matrix: fee reversal/over-reversal (attribution)"],
+          [ev("e1", "ra-e1", "c", "RA1", 1, "2026-10-01T10:00:00", "2026-10-01T10:00:00", 30000),
+           ev("e2", "ra-e2", "c", "RA2", 1, "2026-10-01T11:00:00", "2026-10-01T11:00:00", 20000, "EUR", "C2", "P2",
+              partition=1)],
+          BASE_DIMS,
+          [fee("ra-F1", "RA1", "P1", "earned", 1000, "EUR", "2026-10-01T10:00:00"),
+           fee("ra-F2", "RA2", "P2", "earned", 500, "EUR", "2026-10-01T11:00:00"),
+           fee("ra-F3", "RA1", "P2", "reversal", -100, "EUR", "2026-10-02T09:00:00", "ra-F1"),
+           fee("ra-F4", "RA2", "P1", "reversal", -100, "EUR", "2026-10-02T10:00:00", "ra-F1"),
+           fee("ra-F5", "RA2", "P2", "reversal", -200, "EUR", "2026-10-03T09:00:00", "ra-F2"),
+           fee("ra-F6", "RA1", "P1", "reversal", -300, "EUR", "2026-10-03T10:00:00", "ra-F1")],
+          [phase(1, "published",
+                 events=["ra-e1", "ra-e2"],
+                 bookings=[fbook("RA1", 1, "confirmed", 30000, "EUR", "2026-10-01T10:00:00", "leisure", "north"),
+                           fbook("RA2", 1, "confirmed", 20000, "EUR", "2026-10-01T11:00:00", "business", "south",
+                                 "C2", "P2")],
+                 customers=BASE_CUSTOMERS, properties=BASE_PROPERTIES,
+                 fees=[ffee("ra-F1", "RA1", "P1", "earned", 1000, "EUR", "2026-10-01T10:00:00", "north"),
+                       ffee("ra-F2", "RA2", "P2", "earned", 500, "EUR", "2026-10-01T11:00:00", "south"),
+                       ffee("ra-F5", "RA2", "P2", "reversal", -200, "EUR", "2026-10-03T09:00:00", "south", reverses="ra-F2"),
+                       ffee("ra-F6", "RA1", "P1", "reversal", -300, "EUR", "2026-10-03T10:00:00", "north", reverses="ra-F1")],
+                 fee_rejections=[{"fee_entry_id": "ra-F3", "entry_index": 2, "reason": "reversal_mismatch"},
+                                 {"fee_entry_id": "ra-F4", "entry_index": 3, "reason": "reversal_mismatch"}],
+                 mart_booking=[mbook("2026-10-01", "north", "EUR", 1, 0, 30000),
+                               mbook("2026-10-01", "south", "EUR", 1, 0, 20000)],
+                 mart_fee=[mfee("2026-10-01", "north", "EUR", 1000),
+                           mfee("2026-10-01", "south", "EUR", 500),
+                           mfee("2026-10-03", "south", "EUR", -200),
+                           mfee("2026-10-03", "north", "EUR", -300)],
+                 metrics=[metric("2026-10-01", "2026-10-03", "EUR", 2, (0, 2), 50000, 1000,
+                                 {"active_booking_value": "500.00", "net_fee_revenue": "10.00"}),
+                          metric("2026-10-01", "2026-10-03", "EUR", 1, (0, 1), 30000, 700,
+                                 {"active_booking_value": "300.00", "net_fee_revenue": "7.00"}, regions=["north"]),
+                          metric("2026-10-01", "2026-10-03", "EUR", 1, (0, 1), 20000, 300,
+                                 {"active_booking_value": "200.00", "net_fee_revenue": "3.00"}, regions=["south"])])])

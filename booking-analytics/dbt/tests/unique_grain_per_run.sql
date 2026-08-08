@@ -4,6 +4,7 @@
   'fct_booking': 'booking_id',
   'dim_customer_history': 'natural_key, valid_from',
   'dim_property_history': 'natural_key, valid_from',
+  'dimension_conflict': 'load_seq',
   'fee_decision': 'load_seq',
   'fct_booking_fee': 'fee_entry_id',
   'mart_booking_daily': 'date, region, currency',

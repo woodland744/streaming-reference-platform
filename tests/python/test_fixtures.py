@@ -32,8 +32,8 @@ def by_ref(scenario):
 
 
 def test_fixture_set_is_complete():
-    assert len(NAMES) == 17
-    assert len(ANALYTICS) == 7
+    assert len(NAMES) == 19
+    assert len(ANALYTICS) == 9
     for kind in ("dimensions", "fees", "expected"):
         present = sorted(p.stem for p in (REPO / "booking-analytics/fixtures" / kind).glob("*.json"))
         assert present == sorted(ANALYTICS)
@@ -156,6 +156,13 @@ def test_analytics_expectations_reference_known_inputs(name):
                 assert r["valid_from"] < r["valid_to"]
                 assert r["is_current"] == (r["valid_to"] == scenarios.OPEN_INTERVAL_END)
         assert {f["fee_entry_id"] for f in p["fct_booking_fee"]} <= fee_ids
+        for f in p["fct_booking_fee"]:
+            assert (f["reversed_entry_id"] is None) == (f["entry_type"] == "earned")
+            assert f["reversed_entry_id"] is None or f["reversed_entry_id"] in fee_ids
+        for r in p["dimension_conflicts"]:
+            d = dims["revisions"][r["entry_index"]]
+            assert (d["dimension_name"], d["natural_key"], d["revision"]) == \
+                (r["dimension_name"], r["natural_key"], r["revision"])
         for r in p["fee_rejections"]:
             assert r["reason"] in REASONS["fee"]
             assert fee_entries[r["entry_index"]]["fee_entry_id"] == r["fee_entry_id"]

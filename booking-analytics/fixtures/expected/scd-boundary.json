@@ -76,6 +76,7 @@
           "region": "west"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [],
       "fee_rejections": [],
       "fee_retries": [],

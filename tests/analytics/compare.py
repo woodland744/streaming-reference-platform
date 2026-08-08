@@ -29,8 +29,10 @@ QUERIES = {
                                FROM wh.dim_customer_history WHERE run_id = %(run)s""",
     "dim_property_history": """SELECT natural_key, revision, valid_from, valid_to, is_current, region
                                FROM wh.dim_property_history WHERE run_id = %(run)s""",
+    "dimension_conflicts": """SELECT dimension_name, natural_key, revision, load_seq FROM wh.dimension_conflict
+                              WHERE run_id = %(run)s""",
     "fct_booking_fee": """SELECT fee_entry_id, booking_id, property_id, entry_type, fee_minor, currency, effective_at,
-                                 property_region, booking_resolved
+                                 reversed_entry_id, property_region, booking_resolved
                           FROM wh.fct_booking_fee WHERE run_id = %(run)s""",
     "fee_rejections": "SELECT fee_entry_id, load_seq, reason FROM wh.fee_rejection WHERE run_id = %(run)s",
     "staged_reversals": """SELECT fee_entry_id, reversed_entry_id FROM wh.fee_decision
@@ -41,6 +43,18 @@ QUERIES = {
     "mart_fee_daily": "SELECT date, region, currency, net_fee_minor FROM wh.mart_fee_daily WHERE run_id = %(run)s",
 }
 NOT_COMPARED = ("metrics", "publication", "published_phase")  # M5, M6
+# Model columns the oracle has no field for, and why leaving them out hides nothing.
+COLUMNS_NOT_COMPARED = {
+    "fct_booking.event_id": "compared with ingest.booking_current (whose event matches the scenario oracle) "
+                            "after the last phase",
+    "fct_booking.customer_resolved, fct_booking.property_resolved, fct_booking_fee.property_resolved":
+        "flags behind the unknown members and unresolved keys, which are compared",
+    "fct_booking_fee.load_seq, fee_rejection.load_seq, dimension_conflict.load_seq":
+        "source sequence numbers; rejections and conflicts are compared by fixture entry index instead",
+    "dim_*_history.recorded_at": "source knowledge time copied from the input, never a boundary (R19)",
+    "fct_booking_event (all columns but event_id)": "copies of ledger columns, which the loader tests compare",
+    "fee_decision": "compared through its outputs: fct_booking_fee, fee_rejections and staged_reversals",
+}
 
 
 def seal(conn, run_id, mode="fixture"):
@@ -74,25 +88,32 @@ def _plain(value):
     return value
 
 
-def fee_positions(name, phase, conn):
-    """Map source fee rows to their fixture entry index. Walks the fixture entries loaded up to
+SOURCES = {  # fixture kind -> (list key, source table, identity columns)
+    "fees": ("entries", "source.fee_entry", ("fee_entry_id",)),
+    "dimensions": ("revisions", "source.dimension_revision", ("dimension_name", "natural_key", "revision")),
+}
+
+
+def positions(name, kind, phase, conn):
+    """Map source rows to their fixture entry index. Walks the fixture entries loaded up to
     `phase` (phase order, then file order) beside the source rows in load_seq order: an entry
     that stored a row maps to that row's load_seq, and one that stored nothing is a retry.
-    Returns ({load_seq: entry_index}, [retry entries])."""
-    entries = sorted(enumerate(scenarios.load_analytics(name, "fees")["entries"]), key=lambda e: e[1]["phase"])
-    stored = conn.execute("SELECT load_seq, fee_entry_id, content_hash FROM source.fee_entry ORDER BY load_seq").fetchall()
-    positions, retries, at = {}, [], 0
+    Returns ({load_seq: entry_index}, [(entry_index, entry) retried])."""
+    key, table, identity = SOURCES[kind]
+    entries = sorted(enumerate(scenarios.load_analytics(name, kind)[key]), key=lambda e: e[1]["phase"])
+    stored = conn.execute(f"SELECT load_seq, {', '.join(identity)}, content_hash FROM {table} "
+                          "ORDER BY load_seq").fetchall()
+    found, retries, at = {}, [], 0
     for index, entry in entries:
         if entry["phase"] > phase:
             continue
-        key = (entry["fee_entry_id"], content_hash(entry))
-        if at < len(stored) and stored[at][1:] == key:
-            positions[stored[at][0]] = index
+        if at < len(stored) and stored[at][1:] == (*(entry[c] for c in identity), content_hash(entry)):
+            found[stored[at][0]] = index
             at += 1
         else:
-            retries.append({"fee_entry_id": entry["fee_entry_id"], "entry_index": index})
-    assert at == len(stored), "source fee rows that no fixture entry explains"
-    return positions, retries
+            retries.append((index, entry))
+    assert at == len(stored), f"{table} rows that no fixture entry explains"
+    return found, retries
 
 
 def actual(conn, name, phase, run_id):
@@ -104,9 +125,13 @@ def actual(conn, name, phase, run_id):
         out[key] = [dict(zip(names, map(_plain, row))) for row in cur.fetchall()]
     out["fct_booking_event"] = [r["event_id"] for r in out["fct_booking_event"]]
     out["unresolved"] = [{k: v for k, v in r.items() if not (k == "as_of" and v is None)} for r in out["unresolved"]]
-    positions, out["fee_retries"] = fee_positions(name, phase, conn)
-    out["fee_rejections"] = [{"fee_entry_id": r["fee_entry_id"], "entry_index": positions[r["load_seq"]],
+    fees, retried = positions(name, "fees", phase, conn)
+    out["fee_retries"] = [{"fee_entry_id": e["fee_entry_id"], "entry_index": i} for i, e in retried]
+    out["fee_rejections"] = [{"fee_entry_id": r["fee_entry_id"], "entry_index": fees[r["load_seq"]],
                               "reason": r["reason"]} for r in out["fee_rejections"]]
+    dims, _ = positions(name, "dimensions", phase, conn)
+    out["dimension_conflicts"] = [{**{k: v for k, v in r.items() if k != "load_seq"}, "entry_index": dims[r["load_seq"]]}
+                                  for r in out["dimension_conflicts"]]
     return out
 
 

@@ -1,0 +1,88 @@
+{
+  "scenario": "dimension-conflict",
+  "description": "Two different payloads for the same property revision are a dimension_conflict: both are recorded and neither enters the history, so bookings keep the earlier region; a later revision then applies normally.",
+  "covers": [
+    "R16",
+    "R19",
+    "test matrix: SCD boundary/retroactive correction (conflicting identity)"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "dc-e1",
+        "event_type": "booking_created",
+        "booking_id": "DC1",
+        "booking_version": 1,
+        "event_time": "2026-06-10T10:00:00.000000Z",
+        "emitted_at": "2026-06-10T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-06-10T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 10000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 1,
+      "event": {
+        "event_id": "dc-e2",
+        "event_type": "booking_created",
+        "booking_id": "DC2",
+        "booking_version": 1,
+        "event_time": "2026-07-10T10:00:00.000000Z",
+        "emitted_at": "2026-07-10T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-07-10T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e2"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "late_possible": [],
+    "bookings": [
+      {
+        "booking_id": "DC1",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 10000,
+        "currency": "EUR",
+        "booked_at": "2026-06-10T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e1"
+      },
+      {
+        "booking_id": "DC2",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR",
+        "booked_at": "2026-07-10T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e2"
+      }
+    ]
+  }
+}

@@ -80,6 +80,7 @@
           "region": "east"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [
         {
           "fee_entry_id": "ds-F3",
@@ -89,6 +90,7 @@
           "fee_minor": 300,
           "currency": "EUR",
           "effective_at": "2026-08-31T11:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "north",
           "booking_resolved": true
         },
@@ -100,6 +102,7 @@
           "fee_minor": 70,
           "currency": "EUR",
           "effective_at": "2026-09-01T13:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "unknown",
           "booking_resolved": true
         }
@@ -238,6 +241,7 @@
           "region": "east"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [
         {
           "fee_entry_id": "ds-F3",
@@ -247,6 +251,7 @@
           "fee_minor": 300,
           "currency": "EUR",
           "effective_at": "2026-08-31T11:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "north",
           "booking_resolved": true
         },
@@ -258,6 +263,7 @@
           "fee_minor": 70,
           "currency": "EUR",
           "effective_at": "2026-09-01T13:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "east",
           "booking_resolved": true
         },
@@ -269,6 +275,7 @@
           "fee_minor": 500,
           "currency": "EUR",
           "effective_at": "2026-09-01T12:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "north",
           "booking_resolved": true
         },
@@ -280,6 +287,7 @@
           "fee_minor": -100,
           "currency": "EUR",
           "effective_at": "2026-09-02T09:00:00.000000Z",
+          "reversed_entry_id": "ds-F1",
           "property_region": "north",
           "booking_resolved": true
         }

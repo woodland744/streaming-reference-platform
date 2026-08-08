@@ -14,6 +14,7 @@ clean-targets: []
 models:
   booking_analytics:
     +materialized: run_scoped
+    +pre-hook: "{{ assert_sealed() }}"
 
 vars:
   run_id: ""

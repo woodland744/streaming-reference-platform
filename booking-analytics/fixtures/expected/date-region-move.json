@@ -71,6 +71,7 @@
           "region": "south"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [
         {
           "fee_entry_id": "dm-F1",
@@ -80,6 +81,7 @@
           "fee_minor": 400,
           "currency": "EUR",
           "effective_at": "2026-05-01T10:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "north",
           "booking_resolved": true
         }
@@ -179,6 +181,7 @@
           "region": "south"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [
         {
           "fee_entry_id": "dm-F1",
@@ -188,6 +191,7 @@
           "fee_minor": 400,
           "currency": "EUR",
           "effective_at": "2026-05-01T10:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "north",
           "booking_resolved": true
         }

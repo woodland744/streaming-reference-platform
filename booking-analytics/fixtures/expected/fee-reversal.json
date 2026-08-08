@@ -58,6 +58,7 @@
           "region": "south"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [
         {
           "fee_entry_id": "fr-F1",
@@ -67,6 +68,7 @@
           "fee_minor": 1000,
           "currency": "EUR",
           "effective_at": "2026-02-01T10:00:00.000000Z",
+          "reversed_entry_id": null,
           "property_region": "north",
           "booking_resolved": true
         },
@@ -78,6 +80,7 @@
           "fee_minor": -200,
           "currency": "EUR",
           "effective_at": "2026-02-03T00:00:00.000000Z",
+          "reversed_entry_id": "fr-F1",
           "property_region": "north",
           "booking_resolved": true
         },
@@ -89,6 +92,7 @@
           "fee_minor": -300,
           "currency": "EUR",
           "effective_at": "2026-02-04T00:00:00.000000Z",
+          "reversed_entry_id": "fr-F1",
           "property_region": "north",
           "booking_resolved": true
         },
@@ -100,6 +104,7 @@
           "fee_minor": -500,
           "currency": "EUR",
           "effective_at": "2026-02-06T00:00:00.000000Z",
+          "reversed_entry_id": "fr-F1",
           "property_region": "north",
           "booking_resolved": true
         }

@@ -1,0 +1,87 @@
+{
+  "scenario": "reversal-attribution",
+  "description": "Reversals that name another property or another booking than their parent are reversal_mismatch; reversals of two different parents are applied to their own parent and region.",
+  "covers": [
+    "R20",
+    "test matrix: fee reversal/over-reversal (attribution)"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "ra-e1",
+        "event_type": "booking_created",
+        "booking_id": "RA1",
+        "booking_version": 1,
+        "event_time": "2026-10-01T10:00:00.000000Z",
+        "emitted_at": "2026-10-01T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-10-01T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 30000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 1,
+      "event": {
+        "event_id": "ra-e2",
+        "event_type": "booking_created",
+        "booking_id": "RA2",
+        "booking_version": 1,
+        "event_time": "2026-10-01T11:00:00.000000Z",
+        "emitted_at": "2026-10-01T11:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-10-01T11:00:00.000000Z",
+        "customer_id": "C2",
+        "property_id": "P2",
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e2"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "late_possible": [],
+    "bookings": [
+      {
+        "booking_id": "RA1",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 30000,
+        "currency": "EUR",
+        "booked_at": "2026-10-01T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e1"
+      },
+      {
+        "booking_id": "RA2",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR",
+        "booked_at": "2026-10-01T11:00:00.000000Z",
+        "customer_id": "C2",
+        "property_id": "P2",
+        "event_ref": "e2"
+      }
+    ]
+  }
+}

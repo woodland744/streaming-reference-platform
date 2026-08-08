@@ -3,7 +3,9 @@
 --   - a later entry reusing a fee_entry_id with other content: rejected fee_entry_conflict;
 --   - an earned entry: accepted;
 --   - a reversal whose referenced entry is not in the manifest: staged;
---   - a reversal of an entry that is not earned, or in another currency: rejected reversal_mismatch;
+--   - a reversal of an entry that is not earned, or of another currency, booking or property:
+--     rejected reversal_mismatch, so a reversal never moves fee revenue to another booking or
+--     region (KTD53);
 --   - otherwise reversals of one parent are taken in commit order, and one that would take the
 --     reversed total past the earned amount is rejected over_reversal.
 with recursive entries as (
@@ -17,7 +19,8 @@ with recursive entries as (
     r.load_seq, -r.fee_minor as reversed_minor, p.load_seq as parent_seq, p.fee_minor as parent_minor,
     case
       when p.load_seq is null then 'staged'
-      when p.entry_type <> 'earned' or p.currency <> r.currency then 'reversal_mismatch'
+      when p.entry_type <> 'earned' or p.currency <> r.currency or p.booking_id <> r.booking_id
+        or p.property_id <> r.property_id then 'reversal_mismatch'
     end as precheck
   from kept as r
   left join kept as p on p.fee_entry_id = r.reversed_entry_id

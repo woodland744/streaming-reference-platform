@@ -22,3 +22,16 @@
 {% macro unknown() -%}
   'unknown'::text
 {%- endmacro %}
+
+{# Pre-hook of every model: a run is built only once ops.seal_manifest has sealed it, so a typo,
+   an unsealed or a rolled-back run fails instead of building empty outputs (KTD51). #}
+{% macro assert_sealed() -%}
+  do $assert_sealed$
+  begin
+    if not exists (select 1 from ops.run where run_id = {{ run_id() }}) then
+      raise exception 'this run is not sealed: no ops.run row; seal it with ops.seal_manifest first'
+        using errcode = 'invalid_parameter_value';
+    end if;
+  end
+  $assert_sealed$
+{%- endmacro %}

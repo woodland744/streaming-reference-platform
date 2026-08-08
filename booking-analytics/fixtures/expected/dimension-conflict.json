@@ -1,0 +1,245 @@
+{
+  "scenario": "dimension-conflict",
+  "phases": [
+    {
+      "phase": 1,
+      "publication": "published",
+      "published_phase": 1,
+      "fct_booking_event": [
+        "dc-e1",
+        "dc-e2"
+      ],
+      "fct_booking": [
+        {
+          "booking_id": "DC1",
+          "booking_version": 1,
+          "status": "confirmed",
+          "amount_minor": 10000,
+          "currency": "EUR",
+          "booked_at": "2026-06-10T10:00:00.000000Z",
+          "customer_id": "C1",
+          "property_id": "P1",
+          "customer_segment": "leisure",
+          "property_region": "north"
+        },
+        {
+          "booking_id": "DC2",
+          "booking_version": 1,
+          "status": "confirmed",
+          "amount_minor": 20000,
+          "currency": "EUR",
+          "booked_at": "2026-07-10T10:00:00.000000Z",
+          "customer_id": "C1",
+          "property_id": "P1",
+          "customer_segment": "leisure",
+          "property_region": "north"
+        }
+      ],
+      "dim_customer_history": [
+        {
+          "natural_key": "C1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "segment": "leisure"
+        }
+      ],
+      "dim_property_history": [
+        {
+          "natural_key": "P1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "region": "north"
+        }
+      ],
+      "dimension_conflicts": [
+        {
+          "dimension_name": "property",
+          "natural_key": "P1",
+          "revision": 2,
+          "entry_index": 2
+        },
+        {
+          "dimension_name": "property",
+          "natural_key": "P1",
+          "revision": 2,
+          "entry_index": 3
+        }
+      ],
+      "fct_booking_fee": [],
+      "fee_rejections": [],
+      "fee_retries": [],
+      "staged_reversals": [],
+      "unresolved": [],
+      "mart_booking_daily": [
+        {
+          "date": "2026-06-10",
+          "region": "north",
+          "currency": "EUR",
+          "bookings": 1,
+          "cancelled_bookings": 0,
+          "active_booking_value_minor": 10000
+        },
+        {
+          "date": "2026-07-10",
+          "region": "north",
+          "currency": "EUR",
+          "bookings": 1,
+          "cancelled_bookings": 0,
+          "active_booking_value_minor": 20000
+        }
+      ],
+      "mart_fee_daily": [],
+      "metrics": [
+        {
+          "filter": {
+            "date_from": "2026-06-01",
+            "date_to": "2026-07-31",
+            "regions": [
+              "north"
+            ],
+            "currency": "EUR"
+          },
+          "bookings": 2,
+          "cancellation_rate": {
+            "numerator": 0,
+            "denominator": 2
+          },
+          "active_booking_value_minor": 30000,
+          "net_fee_revenue_minor": 0,
+          "display": {
+            "active_booking_value": "300.00",
+            "net_fee_revenue": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "publication": "published",
+      "published_phase": 2,
+      "fct_booking_event": [
+        "dc-e1",
+        "dc-e2"
+      ],
+      "fct_booking": [
+        {
+          "booking_id": "DC1",
+          "booking_version": 1,
+          "status": "confirmed",
+          "amount_minor": 10000,
+          "currency": "EUR",
+          "booked_at": "2026-06-10T10:00:00.000000Z",
+          "customer_id": "C1",
+          "property_id": "P1",
+          "customer_segment": "leisure",
+          "property_region": "east"
+        },
+        {
+          "booking_id": "DC2",
+          "booking_version": 1,
+          "status": "confirmed",
+          "amount_minor": 20000,
+          "currency": "EUR",
+          "booked_at": "2026-07-10T10:00:00.000000Z",
+          "customer_id": "C1",
+          "property_id": "P1",
+          "customer_segment": "leisure",
+          "property_region": "east"
+        }
+      ],
+      "dim_customer_history": [
+        {
+          "natural_key": "C1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "segment": "leisure"
+        }
+      ],
+      "dim_property_history": [
+        {
+          "natural_key": "P1",
+          "revision": 1,
+          "valid_from": "2025-01-01T00:00:00.000000Z",
+          "valid_to": "2026-06-01T00:00:00.000000Z",
+          "is_current": false,
+          "region": "north"
+        },
+        {
+          "natural_key": "P1",
+          "revision": 3,
+          "valid_from": "2026-06-01T00:00:00.000000Z",
+          "valid_to": "9999-12-31T00:00:00.000000Z",
+          "is_current": true,
+          "region": "east"
+        }
+      ],
+      "dimension_conflicts": [
+        {
+          "dimension_name": "property",
+          "natural_key": "P1",
+          "revision": 2,
+          "entry_index": 2
+        },
+        {
+          "dimension_name": "property",
+          "natural_key": "P1",
+          "revision": 2,
+          "entry_index": 3
+        }
+      ],
+      "fct_booking_fee": [],
+      "fee_rejections": [],
+      "fee_retries": [],
+      "staged_reversals": [],
+      "unresolved": [],
+      "mart_booking_daily": [
+        {
+          "date": "2026-06-10",
+          "region": "east",
+          "currency": "EUR",
+          "bookings": 1,
+          "cancelled_bookings": 0,
+          "active_booking_value_minor": 10000
+        },
+        {
+          "date": "2026-07-10",
+          "region": "east",
+          "currency": "EUR",
+          "bookings": 1,
+          "cancelled_bookings": 0,
+          "active_booking_value_minor": 20000
+        }
+      ],
+      "mart_fee_daily": [],
+      "metrics": [
+        {
+          "filter": {
+            "date_from": "2026-06-01",
+            "date_to": "2026-07-31",
+            "regions": [
+              "east"
+            ],
+            "currency": "EUR"
+          },
+          "bookings": 2,
+          "cancellation_rate": {
+            "numerator": 0,
+            "denominator": 2
+          },
+          "active_booking_value_minor": 30000,
+          "net_fee_revenue_minor": 0,
+          "display": {
+            "active_booking_value": "300.00",
+            "net_fee_revenue": "0.00"
+          }
+        }
+      ]
+    }
+  ]
+}

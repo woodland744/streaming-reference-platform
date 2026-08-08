@@ -1,0 +1,71 @@
+{
+  "scenario": "reversal-attribution",
+  "entries": [
+    {
+      "fee_entry_id": "ra-F1",
+      "booking_id": "RA1",
+      "property_id": "P1",
+      "entry_type": "earned",
+      "fee_minor": 1000,
+      "currency": "EUR",
+      "effective_at": "2026-10-01T10:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ra-F2",
+      "booking_id": "RA2",
+      "property_id": "P2",
+      "entry_type": "earned",
+      "fee_minor": 500,
+      "currency": "EUR",
+      "effective_at": "2026-10-01T11:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ra-F3",
+      "booking_id": "RA1",
+      "property_id": "P2",
+      "entry_type": "reversal",
+      "fee_minor": -100,
+      "currency": "EUR",
+      "effective_at": "2026-10-02T09:00:00.000000Z",
+      "reversed_entry_id": "ra-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ra-F4",
+      "booking_id": "RA2",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -100,
+      "currency": "EUR",
+      "effective_at": "2026-10-02T10:00:00.000000Z",
+      "reversed_entry_id": "ra-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ra-F5",
+      "booking_id": "RA2",
+      "property_id": "P2",
+      "entry_type": "reversal",
+      "fee_minor": -200,
+      "currency": "EUR",
+      "effective_at": "2026-10-03T09:00:00.000000Z",
+      "reversed_entry_id": "ra-F2",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ra-F6",
+      "booking_id": "RA1",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -300,
+      "currency": "EUR",
+      "effective_at": "2026-10-03T10:00:00.000000Z",
+      "reversed_entry_id": "ra-F1",
+      "phase": 1
+    }
+  ]
+}

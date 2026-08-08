@@ -68,6 +68,7 @@
           "region": "north"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [],
       "fee_rejections": [],
       "fee_retries": [],
@@ -177,6 +178,7 @@
           "region": "south"
         }
       ],
+      "dimension_conflicts": [],
       "fct_booking_fee": [],
       "fee_rejections": [],
       "fee_retries": [],
