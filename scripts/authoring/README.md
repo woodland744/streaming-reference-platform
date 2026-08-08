@@ -29,7 +29,7 @@ drift apart. It also parses each helper and fails on any import outside the stan
 ## Escape-sensitive values
 
 The scripts are ASCII-only, and the test enforces it. Some editing tools silently turn the
-text ` ` into the character U+2028, which would change a vector without any visible
+text `\u2028` into the character U+2028, which would change a vector without any visible
 diff. So:
 
 - an expected non-ASCII character is built with `chr()`, for example `chr(0x2028)`;
