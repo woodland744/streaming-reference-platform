@@ -22,9 +22,9 @@ def add_inputs(db, fee_id="F1"):
                      (fee_id, "2" * 64))
 
 
-def seal(conn, run_id):
+def seal(conn, run_id, isolation="REPEATABLE READ"):
     with conn.transaction():
-        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        conn.execute(f"SET TRANSACTION ISOLATION LEVEL {isolation}")
         return conn.execute("SELECT ops.seal_manifest(%s, 'fixture')", (run_id,)).fetchone()[0]
 
 
@@ -52,11 +52,25 @@ def test_seal_captures_every_input_and_hashes_the_sorted_lists(db):
         assert counts == [(1, 2)] * 3
 
 
-def test_seal_needs_repeatable_read(db):
+def test_empty_input_lists_hash_as_empty_parts(db):
+    """An empty list is an empty element, so the hash always has three parts and the independent
+    recomputation agrees for empty inputs too."""
+    with db.connect("warehouse_runner") as wh, db.connect() as su:
+        empty = seal(wh, "run-empty")
+        assert empty == expected_hash(su) == hashlib.sha256(b"\n--\n\n--\n").hexdigest()
+        with db.connect("loader") as conn:
+            apply(conn, envelope("e-only", "B-only", 1, event_type="booking_created"))
+        ledger_only = seal(wh, "run-ledger-only")
+        assert ledger_only == expected_hash(su) and ledger_only != empty
+
+
+def test_seal_needs_one_snapshot(db):
     with db.connect("warehouse_runner") as wh:
-        with pytest.raises(psycopg.errors.InvalidTransactionState, match="REPEATABLE READ"):
+        with pytest.raises(psycopg.errors.InvalidTransactionState, match="REPEATABLE READ or SERIALIZABLE"):
             wh.execute("SELECT ops.seal_manifest('run-1', 'fixture')")
         assert wh.execute("SELECT count(*) FROM ops.run").fetchone()[0] == 0
+        seal(wh, "run-serializable", "SERIALIZABLE")
+        assert wh.execute("SELECT run_id FROM ops.run").fetchall() == [("run-serializable",)]
 
 
 def test_a_bad_run_id_is_refused_without_echoing_it(db):
@@ -73,7 +87,9 @@ def test_runner_reads_but_cannot_write_runs_directly(db):
     with db.connect("warehouse_runner") as wh:
         for statement in ("INSERT INTO ops.run (run_id, mode, manifest_hash, ledger_rows, dimension_rows, fee_rows) "
                           "VALUES ('r', 'full', repeat('0', 64), 0, 0, 0)",
-                          "INSERT INTO ops.manifest_fee VALUES ('r', 1, repeat('0', 64))"):
+                          "INSERT INTO ops.manifest_fee VALUES ('r', 1, repeat('0', 64))",
+                          # the M4 review's hijack: an operator planted in ops for seal_manifest to pick up
+                          "CREATE FUNCTION ops.f(bigint, bigint) RETURNS text LANGUAGE sql AS 'SELECT NULL::text'"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 wh.execute(statement)
         assert wh.execute("SELECT count(*) FROM ops.run").fetchone() == (0,)

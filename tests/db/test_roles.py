@@ -99,16 +99,51 @@ def test_function_grant_matrix_is_exactly_the_plan(db):
                 assert can == (role in allowed), (role, function)
 
 
-def test_security_definer_functions_resolve_pg_temp_last(db):
+def definer_path_problems(su):
+    """[(function, problem)] for every SECURITY DEFINER function outside the system schemas whose
+    search_path does not start with pg_catalog, end with pg_temp, and name in between only
+    schemas no login role can create objects in (a writable schema on the path lets its writer
+    plant an operator or function that then runs as the definer)."""
+    problems = []
+    rows = su.execute(
+        "SELECT n.nspname || '.' || p.proname, p.proconfig FROM pg_proc p "
+        "JOIN pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')").fetchall()
+    for name, config in rows:
+        paths = [c.removeprefix("search_path=") for c in config or () if c.startswith("search_path=")]
+        if len(paths) != 1:
+            problems.append((name, "no search_path"))
+            continue
+        schemas = [x.strip() for x in paths[0].split(",")]
+        if schemas[0] != "pg_catalog" or schemas[-1] != "pg_temp":
+            problems.append((name, "path must start with pg_catalog and end with pg_temp"))
+        for schema in schemas[1:-1]:
+            for role in LOGIN_ROLES:
+                if su.execute("SELECT has_schema_privilege(%s, %s, 'CREATE')", (role, schema)).fetchone()[0]:
+                    problems.append((name, f"{role} can create in {schema}"))
+    return problems
+
+
+def test_security_definer_paths_hold_no_writable_schema(db):
     with db.connect() as su:
-        rows = dict(su.execute(
-            "SELECT p.proname, p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-            "WHERE n.nspname IN ('ingest', 'ops') AND p.prosecdef").fetchall())
-    assert set(rows) == {"apply_event", "reject_contract", "digests", "seal_manifest"}
-    for name, config in rows.items():
-        paths = [c for c in config if c.startswith("search_path=")]
-        assert len(paths) == 1 and paths[0].startswith("search_path=pg_catalog, ") \
-            and paths[0].endswith(", pg_temp"), (name, config)
+        definers = {n for (n,) in su.execute(
+            "SELECT n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')").fetchall()}
+        assert definers == {"ingest.apply_event", "ingest.reject_contract", "ingest.digests", "ops.seal_manifest"}
+        assert definer_path_problems(su) == []
+        # control: a login role that can create in a schema on a definer's path is reported
+        su.execute("GRANT CREATE ON SCHEMA ingest TO loader")
+        assert ("ingest.apply_event", "loader can create in ingest") in definer_path_problems(su)
+
+
+def test_login_roles_create_only_where_the_plan_says(db):
+    """warehouse_runner creates its dbt tables in wh and nowhere else; no other login role creates."""
+    with db.connect() as su:
+        schemas = [s for (s,) in su.execute(
+            "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'")]
+        can = {(role, schema) for role in LOGIN_ROLES for schema in schemas
+               if su.execute("SELECT has_schema_privilege(%s, %s, 'CREATE')", (role, schema)).fetchone()[0]}
+    assert can == {("warehouse_runner", "wh")}
 
 
 def test_no_login_role_can_create_temporary_objects(db):
