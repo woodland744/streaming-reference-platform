@@ -150,7 +150,7 @@ def main(argv=None):
     header = {
         "collected_at": host["collected_at"],
         "git": {"commit": host["git_commit"], "dirty": host["git_dirty"]},
-        "host": {k: host.get(k) for k in ("uid", "gid", "docker_version", "compose_version")},
+        "host": {k: host.get(k) for k in ("uid", "gid", "docker_version", "compose_version", "compose_project")},
         "environment": env,
         "services": services(args.facts),
         "fixture_hashes": fixture_hashes(),

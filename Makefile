@@ -12,6 +12,9 @@ export GID := $(shell id -g)
 COMPOSE := docker compose
 DEV := $(COMPOSE) run --rm --no-deps dev
 EXCLUSIVE := bash scripts/run_exclusive.sh
+# CI, oracle and scenario runs each bring up a stack in a compose project of their own and tear
+# down only that project (KTD56); the *-steps targets are what runs inside it.
+RUN_PROJECT := bash scripts/run_project.sh
 RAW := docs/evidence/raw
 STAMP := $(shell date -u +%Y%m%dT%H%M%SZ)
 FACTS ?= $(RAW)/facts-$(STAMP)
@@ -19,7 +22,9 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
-	evidence-header ci lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario analytics-oracle dbt-build test-dashboard slo-run demo verify analytics-demo \
+	evidence-header ci ci-steps lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario \
+	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence analytics-oracle analytics-oracle-steps \
+	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -70,20 +75,31 @@ test-host: stop-extras up-core
 	$(EXCLUSIVE) test-host -- bash tests/infra/test_run_exclusive.sh
 	bash tests/infra/test_errexit.sh
 	bash tests/infra/test_stack_baseline.sh
+	bash tests/infra/test_run_project.sh
+	bash tests/infra/test_oracle_isolation.sh
+
+# The oracle container (KTD57): filesystem walk, regeneration with a byte-for-byte drift check,
+# and the reference replay of the analytics expectations with its planted-error control.
+oracle-check: stop-extras
+	$(EXCLUSIVE) --starts oracle oracle-check -- $(COMPOSE) run --rm --no-deps oracle
 
 evidence-header: stop-extras
 	$(EXCLUSIVE) evidence-header -- $(DEV) python scripts/evidence.py header --postgres \
 		--facts $(FACTS) --out $(RAW)/header-$(STAMP).json $(CHECKS)
 
 # Local CI (R41): each step must exit 0 before the next runs, so the header lists them as passed.
-ci: stop-extras up-core
+ci:
+	$(RUN_PROJECT) ci ci-steps
+
+ci-steps: stop-extras up-core
 	$(MAKE) check-compose FACTS=$(FACTS)
 	$(MAKE) test-py FACTS=$(FACTS)
 	$(MAKE) test-java
 	$(MAKE) test-host
 	$(MAKE) check-job-lib
+	$(MAKE) oracle-check
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
-		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed --check check-job-lib=passed"
+		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed --check check-job-lib=passed --check oracle-check=passed"
 
 # Migrates the stack's database (booking); tests and scenarios migrate databases of their own.
 migrate: stop-extras
@@ -107,25 +123,42 @@ check-job-lib:
 
 # One stream scenario run (KTD40). Its steps start one tools container at a time, the largest
 # being dev, so the budget check counts dev.
-scenario: stop-extras up-core
+scenario:
+	$(RUN_PROJECT) scenario scenario-steps SCENARIO=$(SCENARIO)
+
+scenario-steps: stop-extras up-core
 	$(EXCLUSIVE) --starts dev scenario-$(SCENARIO) -- bash scripts/scenario.sh $(SCENARIO)
 
 M2_SCENARIOS := duplicate reorder conflict tombstone uncancel contract-rejections late
 scenarios-m2:
-	for s in $(M2_SCENARIOS); do $(MAKE) scenario SCENARIO=$$s || exit 1; done
+	$(RUN_PROJECT) scenarios scenarios-m2-steps
+
+scenarios-m2-steps:
+	for s in $(M2_SCENARIOS); do $(MAKE) scenario-steps SCENARIO=$$s || exit 1; done
 
 # M3 recovery runs (KTD48): the TaskManager halt and its negative control (fault off), a
 # JobManager restart, a PostgreSQL outage and a full replay.
 scenarios-m3:
-	$(MAKE) scenario SCENARIO=crash
-	FAULT=off $(MAKE) scenario SCENARIO=crash
-	$(MAKE) scenario SCENARIO=jobmanager-restart
-	$(MAKE) scenario SCENARIO=db-outage
-	$(MAKE) scenario SCENARIO=replay
+	$(RUN_PROJECT) scenarios scenarios-m3-steps
+
+scenarios-m3-steps:
+	$(MAKE) scenario-steps SCENARIO=crash
+	FAULT=off $(MAKE) scenario-steps SCENARIO=crash
+	$(MAKE) scenario-steps SCENARIO=jobmanager-restart
+	$(MAKE) scenario-steps SCENARIO=db-outage
+	$(MAKE) scenario-steps SCENARIO=replay
+
+# Both sets in one run project, then an evidence header naming it.
+scenarios-evidence:
+	$(RUN_PROJECT) scenarios facts scenarios-m2-steps scenarios-m3-steps evidence-header \
+		CHECKS="--check scenarios-m2=passed --check scenarios-m3=passed"
 
 # M4 (U9, U10): every analytics scenario built phase by phase with dbt and compared with its
 # oracle; the per-scenario comparison is kept as evidence.
-analytics-oracle: stop-extras up-core facts
+analytics-oracle:
+	$(RUN_PROJECT) oracle analytics-oracle-steps
+
+analytics-oracle-steps: stop-extras up-core facts
 	$(EXCLUSIVE) analytics-oracle -- $(DEV) env SRP_M4_COMPARE_DIR=docs/evidence/raw/m4/compare-$(STAMP) \
 		python -m pytest -v tests/analytics tests/db/test_manifest.py
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) CHECKS="--check analytics-oracle=passed"

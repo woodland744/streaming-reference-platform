@@ -20,6 +20,10 @@ from pathlib import Path
 from facts import read_json, read_processes
 
 PROJECT = "dc-streaming-reference-platform"
+# The interactive project, or a run project from scripts/run_project.sh (KTD56).
+PROJECT_NAME = re.compile(r"dc-streaming-reference-platform(-run-[a-z0-9]+-[0-9]{8}t[0-9]{6}z-[0-9a-f]{6})?(?![\s\S])")
+# The one external volume: the Maven cache every project shares and no teardown removes (KTD56).
+EXTERNAL_VOLUMES = {"m2-cache": "dc-streaming-reference-platform_m2-cache"}
 LABELS = {"jobs.team": "dc", "jobs.repo": "streaming-reference-platform"}
 
 # KTD2: service -> (profile, user). "host" is the host uid:gid; other users are the image's own.
@@ -36,6 +40,7 @@ POLICY = {
     "probe": ("tools", "host"),
     "dev": ("tools", "host"),
     "flink-client": ("tools", "flink"),
+    "oracle": ("tools", "host"),
 }
 # Process uids of the image users, as the official images define them.
 IMAGE_UIDS = {"appuser": 1000, "flink": 9999, "postgres": 999, "nobody": 65534}
@@ -46,6 +51,7 @@ COMBINATIONS = {
     "test": CORE + ["producer", "dev"],
     "m7": CORE + ["warehouse-runner", "prometheus", "grafana", "producer", "probe"],
     "submit": CORE + ["flink-client"],
+    "oracle": CORE + ["oracle"],
 }
 BUDGET_CPUS = 3.0
 BUDGET_MIB = 5 * 1024
@@ -118,7 +124,10 @@ def dockerfile_unpinned(repo, dockerfile):
 def check_top_level(fail, config, repo_root):
     for kind in ("volumes", "networks"):
         for name, spec in (config.get(kind) or {}).items():
-            if not labelled(spec.get("labels")):
+            if spec.get("external"):
+                if kind != "volumes" or EXTERNAL_VOLUMES.get(name) != spec.get("name"):
+                    fail("external_resource", f"{kind[:-1]} {name} is external")
+            elif not labelled(spec.get("labels")):
                 fail("unlabelled", f"{kind[:-1]} {name}")
     # A local volume with a device option, or o=bind, mounts that host path.
     for name, spec in (config.get("volumes") or {}).items():
@@ -164,8 +173,8 @@ def check_config(config, host, repo):
     def fail(reason, detail):
         violations.append((reason, detail))
 
-    if config.get("name") != PROJECT:
-        fail("project_name", f"project is {config.get('name')!r}")
+    if not PROJECT_NAME.match(str(config.get("name"))):
+        fail("project_name", "project name is neither the interactive nor a run project")
 
     services = config.get("services", {})
     for name in sorted(set(POLICY) - set(services)):
@@ -259,8 +268,8 @@ def check_containers(config, host, containers, processes, baseline=None):
         labels = c["Config"].get("Labels") or {}
         if not cpus or not mem:
             fail("uncapped_running", f"{c['Name'].lstrip('/')} runs without a CPU or memory limit")
-        if labels.get("com.docker.compose.project") != PROJECT:
-            continue  # another dc repo: it counts toward the track budget only
+        if labels.get("com.docker.compose.project") != config.get("name"):
+            continue  # another dc repo or project: it counts toward the track budget only
         ours += 1
         name = c["Name"].lstrip("/")
         service = labels.get("com.docker.compose.service")

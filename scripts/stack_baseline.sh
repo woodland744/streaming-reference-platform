@@ -16,16 +16,18 @@
 #                             after the deliberate restart: the same container (Id unchanged), a
 #                             new StartedAt and exactly DELTA more restart-policy restarts than in
 #                             PRE; then take its identity and log the reason
-# The baseline is docs/evidence/raw/.stack-baseline; docker_facts.sh copies it into each facts dir.
+# The baseline is docs/evidence/raw/.stack-baseline-<project>, one per compose project (the
+# interactive one, or a run project from run_project.sh, KTD56); docker_facts.sh copies the
+# current project's into each facts dir.
 set -euo pipefail
 # Command substitutions keep set -e (KTD55); a function called from if, &&, || or ! does not,
 # so such calls go through ( set -e; ... ) with the status read outside the condition.
 shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-baseline="$repo/docs/evidence/raw/.stack-baseline"
+project=${COMPOSE_PROJECT_NAME:-dc-streaming-reference-platform}
+baseline="$repo/docs/evidence/raw/.stack-baseline-$project"
 accepted="$repo/docs/evidence/raw/stack-baseline-accepted.log"
-project=dc-streaming-reference-platform
 cgroup_root=${SRP_CGROUP_ROOT:-/sys/fs/cgroup}  # tests/infra/test_stack_baseline.sh points it elsewhere
 mkdir -p "$repo/docs/evidence/raw"
 touch "$baseline"
@@ -67,7 +69,7 @@ case "${1:-}" in
       if [ -z "$state" ]; then
         # Removed (make down): its exit can no longer be judged, so the log says so.
         now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-        echo "$now removed $service $id: gone before this up; its exit was not judged" >> "$accepted"
+        echo "$now $project removed $service $id: gone before this up; its exit was not judged" >> "$accepted"
         continue
       fi
       read -r running oom code <<< "$state"
@@ -129,7 +131,7 @@ case "${1:-}" in
     mv "$baseline.new" "$baseline"
     now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     pre_line=$(tail -n 1 "$pre_file")
-    echo "$now accepted $current (pre: $pre_line): $reason" >> "$accepted" ;;
+    echo "$now $project accepted $current (pre: $pre_line): $reason" >> "$accepted" ;;
   *)
     echo "usage: stack_baseline.sh snapshot | up PROFILE_ARGS... | pre-action SERVICE OUT | accept SERVICE REASON PRE DELTA" >&2
     exit 2 ;;

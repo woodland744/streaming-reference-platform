@@ -43,8 +43,9 @@ expect_refusal() {  # expected-status expected-message [--starts "SERVICES"]
   case "$msg" in *should-not-run*) fail "the command ran: $msg" ;; esac
 }
 
-[ -n "$(docker ps -q --filter label=com.docker.compose.project=dc-streaming-reference-platform \
-  --filter label=com.docker.compose.service=kafka)" ] || fail "start the core profile first (make up-core)"
+kafka=$(docker ps -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-dc-streaming-reference-platform}" \
+  --filter label=com.docker.compose.service=kafka)
+[ -n "$kafka" ] || fail "start the core profile first (make up-core)"
 
 # 1. With nothing else running, the command runs and its output lands in a log file.
 out=$(wrapper exclusive-selftest -- echo hello-from-runner) || fail "free run exited $?"

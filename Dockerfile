@@ -4,6 +4,7 @@
 # Targets:
 #   python-runtime  producer, loader, warehouse runner, dashboard, probe
 #   dev             python-runtime plus Temurin 17, Maven and psql (tests, dbt, Maven builds)
+#   oracle          the bare Python base: authoring helpers and the reference replay (KTD57)
 #   flink-job       JobManager, TaskManager and flink-client, with the job's runtime dependencies in lib/
 #                   (run `make job-jar` first; the job jar itself is mounted from flink/target)
 
@@ -27,6 +28,19 @@ COPY requirements.lock /tmp/requirements.lock
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.lock && rm /tmp/requirements.lock
 RUN groupadd -g "${GID}" app && useradd -u "${UID}" -g "${GID}" -m -d /home/app app
 WORKDIR /workspace
+USER ${UID}:${GID}
+
+# The oracle (KTD57): the same pinned Python base with no third-party package installed, so
+# nothing of the implementation's dependencies is importable or even present.
+FROM python:3.12-slim-trixie@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1 AS oracle
+ARG UID=1000
+ARG GID=1000
+ENV TZ=UTC \
+    LANG=C.UTF-8 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+RUN groupadd -g "${GID}" app && useradd -u "${UID}" -g "${GID}" -m -d /home/app app
+WORKDIR /oracle
 USER ${UID}:${GID}
 
 FROM python-runtime AS dev

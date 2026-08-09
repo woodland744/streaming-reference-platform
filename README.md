@@ -20,12 +20,15 @@ dbt, psql) runs in containers built from `Dockerfile`; image pins are listed in
 | `make up-core` | Start Kafka, PostgreSQL and the Flink JobManager and TaskManager |
 | `make check-compose` | Collect Docker facts on the host and check labels, limits, users, isolation and budgets, including four negative controls |
 | `make test-py` / `make test-java` | Python and Java suites in `dev` |
-| `make test-host` | Host-side test of `scripts/run_exclusive.sh` |
-| `make ci` | Everything above, then an evidence header under `docs/evidence/raw/` |
+| `make test-host` | Host-side tests: `run_exclusive.sh`, the errexit mutations, `stack_baseline.sh`, run projects and the oracle isolation controls |
+| `make oracle-check` | The oracle container: filesystem walk, fixture regeneration (byte for byte) and the reference replay of the analytics expectations |
+| `make ci` | Everything above in a run project of its own, then an evidence header under `docs/evidence/raw/` |
+| `make analytics-oracle` | Every analytics scenario built with dbt and compared with its oracle, in a run project, with a header |
 | `make migrate` | Apply `database/migrations/` to the stack's `booking` database |
 | `make job-jar` | Build `flink/target/booking-job.jar` (the job `flink-client` submits) |
 | `make scenario SCENARIO=<name>` | Run one scenario through Kafka and Flink into its own database and check it against the oracle and the loader (M2: duplicate, reorder, conflict, tombstone, uncancel, contract-rejections, late) |
-| `make scenarios-m2` | All M2 stream scenarios in turn |
+| `make scenarios-m2` / `make scenarios-m3` | All M2 stream scenarios, or the M3 recovery runs, in turn |
+| `make scenarios-evidence` | M2 and M3 together, then an evidence header |
 | `make fixtures-doc` | Re-render `docs/fixtures.md` from the fixtures |
 | `make down` | Stop every service and delete this project's volumes |
 
@@ -35,6 +38,13 @@ Commands that start `dev` stop the analytics and ops services first, then run th
 `scripts/run_exclusive.sh`: it holds a lock for the whole command, refuses while another
 `dev` container of this repo runs or when the running DC containers plus `dev` would exceed
 3 CPUs / 5120 MiB of limits, and writes output to `docs/evidence/raw/<name>-<timestamp>.log`.
+
+`make ci`, `analytics-oracle`, `scenario`, `scenarios-m2`, `scenarios-m3` and `scenarios-evidence`
+run in a compose project of their own, `dc-streaming-reference-platform-run-<kind>-<stamp>-<random>`
+(`scripts/run_project.sh`, KTD56). They bring up their own stack and, whatever the outcome, tear
+down only that project, so a run never removes another run's or the interactive stack's
+containers or volumes. Stop the interactive stack (`make down`) before such a run, or the budget
+check refuses it. The Maven cache is an external volume that no teardown removes.
 
 ## Services and addresses
 

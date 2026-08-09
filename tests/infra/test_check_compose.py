@@ -34,7 +34,11 @@ CORE = ["kafka", "postgres", "flink-jobmanager", "flink-taskmanager"]
 DEMO = CORE + ["warehouse-runner", "dashboard", "prometheus", "grafana"]
 
 
-def container(service, n=1, project="dc-streaming-reference-platform", repo="streaming-reference-platform"):
+# The live project: the interactive one, or this run's project (KTD56).
+LIVE = VALID["name"]
+
+
+def container(service, n=1, project=LIVE, repo="streaming-reference-platform"):
     svc = VALID["services"].get(service, VALID["services"]["probe"])
     mem = int(svc["mem_limit"])
     return {
@@ -241,6 +245,10 @@ def test_live_config_passes(tmp_path):
         ("missing_service", lambda cfg: cfg["services"].pop("probe")),
         ("profile_mismatch", svc("probe", profiles=["analytics"])),
         ("project_name", lambda cfg: cfg.update(name="other")),
+        ("project_name", lambda cfg: cfg.update(name="dc-streaming-reference-platform-run-ci")),
+        ("project_name", lambda cfg: cfg.update(name="dc-streaming-reference-platform-run-ci-20261012t000000z-abcdef\n")),
+        ("external_resource", top_level("volumes", "shared", {"name": "someone-elses", "external": True})),
+        ("external_resource", lambda cfg: cfg["volumes"]["m2-cache"].update(name="dc-other_m2-cache")),
     ],
 )
 def test_violation_fails_with_its_reason(tmp_path, reason, change):
@@ -333,7 +341,7 @@ def test_two_containers_of_one_service_are_each_checked(tmp_path):
     procs = [process_entry(first, uid=0), process_entry(second)]
     result = run(write_facts(tmp_path, VALID, [first, second], procs))
     assert result.returncode == 1
-    assert "FAIL container_user_mismatch: dc-streaming-reference-platform-producer-1 pid 10" in result.stdout
+    assert f"FAIL container_user_mismatch: {LIVE}-producer-1 pid 10" in result.stdout
 
 
 @pytest.mark.parametrize("counter", ["max", "oom", "oom_kill"])
@@ -342,7 +350,7 @@ def test_memory_limit_hit_fails(tmp_path, counter):
     procs[0]["memory_events"][counter] = 3
     result = run(write_facts(tmp_path, VALID, containers, procs))
     assert result.returncode == 1
-    assert f"FAIL memory_limit_hit: dc-streaming-reference-platform-kafka-1 memory.events {counter}=3" in result.stdout
+    assert f"FAIL memory_limit_hit: {LIVE}-kafka-1 memory.events {counter}=3" in result.stdout
 
 
 def test_missing_memory_events_fails(tmp_path):
@@ -350,7 +358,7 @@ def test_missing_memory_events_fails(tmp_path):
     del procs[0]["memory_events"]
     result = run(write_facts(tmp_path, VALID, containers, procs))
     assert result.returncode == 1
-    assert "FAIL memory_limit_hit: dc-streaming-reference-platform-kafka-1 has no memory.events" in result.stdout
+    assert f"FAIL memory_limit_hit: {LIVE}-kafka-1 has no memory.events" in result.stdout
 
 
 def host_config(**changes):
@@ -412,7 +420,7 @@ def test_container_without_process_facts_fails(tmp_path):
     containers, procs = running(CORE)
     result = run(write_facts(tmp_path, VALID, containers, procs[1:]))
     assert result.returncode == 1
-    assert "FAIL container_user_mismatch: dc-streaming-reference-platform-kafka-1 has no process facts" in result.stdout
+    assert f"FAIL container_user_mismatch: {LIVE}-kafka-1 has no process facts" in result.stdout
 
 
 def test_missing_negative_control_fails(tmp_path):
@@ -467,4 +475,45 @@ def test_a_container_changed_since_make_up_fails(tmp_path, change):
     procs = [process_entry(c) for c in containers]
     result = run(write_facts(tmp_path, VALID, containers, procs, baseline=baseline))
     assert result.returncode == 1
-    assert "FAIL container_replaced: dc-streaming-reference-platform-flink-taskmanager-1" in result.stdout
+    assert f"FAIL container_replaced: {LIVE}-flink-taskmanager-1" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["dc-streaming-reference-platform",
+                                  "dc-streaming-reference-platform-run-ci-20261012t134129z-0a1b2c"])
+def test_interactive_and_run_project_names_pass(tmp_path, name):
+    """KTD56: the checker accepts the interactive project and any run project."""
+    config = copy.deepcopy(VALID)
+    config["name"] = name
+    result = run(write_facts(tmp_path, config))
+    assert result.returncode == 0, result.stdout
+
+
+def test_containers_of_another_project_of_this_repo_count_only_toward_the_budget(tmp_path):
+    """A second project of this repo (the interactive stack beside a run) is not judged as this
+    run's, but its limits still count."""
+    containers, procs = running(CORE)
+    other = container("postgres", project="dc-streaming-reference-platform-run-negctl-20261012t000000z-abcdef")
+    result = run(write_facts(tmp_path, VALID, containers + [other], procs))
+    assert "unknown_container" not in result.stdout and "container_user_mismatch" not in result.stdout
+    assert result.returncode == 0, result.stdout
+
+
+ORACLE_MOUNTS = {("oracle", "/oracle/bin"), ("scripts/authoring", "/oracle/authoring"),
+                 ("tests/python/authoring_audit.py", "/oracle/audit/authoring_audit.py"),
+                 ("scenarios", "/oracle/committed/scenarios"),
+                 ("booking-analytics/fixtures", "/oracle/committed/booking-analytics/fixtures"),
+                 ("contracts/vectors", "/oracle/committed/contracts/vectors"),
+                 ("contracts/currencies.json", "/oracle/committed/contracts/currencies.json")}
+
+
+def test_the_oracle_mounts_only_fixtures_and_oracle_scripts_read_only():
+    """KTD57: no repo mount, nothing of producer/, flink/, database/ or the dbt models, and every
+    mount read-only; the image is built from the bare Python base (oracle target)."""
+    oracle = VALID["services"]["oracle"]
+    mounts = {(os.path.relpath(m["source"], ROOT), m["target"]) for m in oracle["volumes"]}
+    assert mounts == ORACLE_MOUNTS
+    assert all(m["type"] == "bind" and m.get("read_only") for m in oracle["volumes"])
+    assert oracle["build"]["target"] == "oracle"
+    dockerfile = (REPO / "Dockerfile").read_text("utf-8")
+    stage = dockerfile.split(" AS oracle\n", 1)[1].split("\nFROM ", 1)[0]
+    assert "pip install" not in stage and "COPY" not in stage

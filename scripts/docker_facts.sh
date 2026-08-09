@@ -13,7 +13,7 @@ shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:?usage: docker_facts.sh OUT_DIR}
-project=dc-streaming-reference-platform
+project=${COMPOSE_PROJECT_NAME:-dc-streaming-reference-platform}  # KTD56
 export UID GID="${GID:-$(id -g)}"
 
 if [ -e "$out" ]; then
@@ -47,11 +47,12 @@ host_gid=$(id -g)
   printf '"collected_at": %s, ' "$(json_str "$collected_at")"
   printf '"git_commit": %s, "git_dirty": %s, ' "$(json_str "$commit")" "$dirty"
   printf '"docker_version": %s, ' "$(json_str "$docker_version")"
-  printf '"compose_version": %s}\n' "$(json_str "$compose_version")"
+  printf '"compose_version": %s, ' "$(json_str "$compose_version")"
+  printf '"compose_project": %s}\n' "$(json_str "$project")"
 } > "$out/host.json"
 
 # The container identity baseline recorded by make up / make up-core (KTD45).
-[ -f "$repo/docs/evidence/raw/.stack-baseline" ] && cp "$repo/docs/evidence/raw/.stack-baseline" "$out/baseline.txt"
+[ -f "$repo/docs/evidence/raw/.stack-baseline-$project" ] && cp "$repo/docs/evidence/raw/.stack-baseline-$project" "$out/baseline.txt"
 
 images=$(compose --profile '*' config --images | sort -u)
 # shellcheck disable=SC2086

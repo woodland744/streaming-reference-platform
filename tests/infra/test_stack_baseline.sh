@@ -4,6 +4,7 @@
 # identities and memory.events from files, so no container is touched.
 set -euo pipefail
 shopt -s inherit_errexit
+unset COMPOSE_PROJECT_NAME  # the copy under test always works on the interactive project
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -37,7 +38,7 @@ esac
 EOF
 chmod +x "$work/bin/docker"
 script="$work/repo/scripts/stack_baseline.sh"
-baseline="$work/repo/docs/evidence/raw/.stack-baseline"
+baseline="$work/repo/docs/evidence/raw/.stack-baseline-dc-streaming-reference-platform"
 accepted="$work/repo/docs/evidence/raw/stack-baseline-accepted.log"
 
 reset() {  # reset BASELINE_LINE RUNNING_IDENT_LINE: one kafka container, cgroup events all zero
@@ -74,7 +75,7 @@ done
 reset "kafka K1 2026-01-01T00:00:00Z 0" "kafka K2 2026-01-02T00:00:00Z 0"
 run up --profile core   # K1 has no state file: removed
 expect "up allows a removed container" 0 ""
-if grep -q "removed kafka K1" "$accepted"; then pass "up records the removed container in the accepted log"
+if grep -q "dc-streaming-reference-platform removed kafka K1" "$accepted"; then pass "up records the removed container in the accepted log"
 else fail "up did not record the removed container: $(cat "$accepted")"; fi
 
 # pre-action: identity must equal the baseline, memory.events must be zero.
@@ -101,7 +102,7 @@ for case in "K1 2026-01-05T00:00:00Z 1 1 accept -" \
   run accept kafka "test" "$work/pre.txt" "$delta"
   if [ "$verdict" = accept ]; then
     expect "accept takes a restart with delta $delta" 0 ""
-    grep -q "accepted kafka K1 2026-01-05T00:00:00Z 1" "$accepted" || fail "accept did not log the restart"
+    grep -q "dc-streaming-reference-platform accepted kafka K1 2026-01-05T00:00:00Z 1" "$accepted" || fail "accept did not log the restart"
   else
     expect "accept refuses: ${text//-/ }" 1 "${text//-/ }"
   fi

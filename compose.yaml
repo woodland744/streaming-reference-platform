@@ -1,4 +1,7 @@
 name: dc-streaming-reference-platform
+# The interactive stack (make up). CI, oracle and scenario runs override the name with
+# COMPOSE_PROJECT_NAME=dc-streaming-reference-platform-run-<kind>-<stamp>-<random> through
+# scripts/run_project.sh, so each run's containers, network and volumes are its own (KTD56).
 
 # Budget (KTD2): every allowed combination stays within 3 CPUs and 5 GiB of limits.
 # Swap is capped at the memory limit, so a limit cannot spill into host swap.
@@ -289,6 +292,39 @@ services:
       - .:/workspace
       - m2-cache:/home/app/.m2
 
+  # The oracle (KTD57): the authoring helpers, the reference replay and the committed fixtures,
+  # nothing else. No repo mount, no producer/, flink/, database/ or dbt models, and an image
+  # with no third-party packages. oracle/check.py proves it with a filesystem walk, regenerates
+  # the fixtures and compares them byte for byte, and replays the analytics expectations.
+  oracle:
+    build:
+      context: .
+      target: oracle
+      args:
+        UID: "${UID:-1000}"
+        GID: "${GID:-1000}"
+      labels: *labels
+    image: dc-streaming-reference-platform-oracle:local
+    profiles: [tools]
+    user: "${UID:-1000}:${GID:-1000}"
+    init: true
+    cpus: 0.20
+    mem_limit: 256m
+    memswap_limit: 256m
+    labels: *labels
+    working_dir: /oracle
+    environment:
+      TZ: UTC
+    command: ["python", "-I", "/oracle/bin/check.py"]
+    volumes:
+      - ./oracle:/oracle/bin:ro
+      - ./scripts/authoring:/oracle/authoring:ro
+      - ./tests/python/authoring_audit.py:/oracle/audit/authoring_audit.py:ro
+      - ./scenarios:/oracle/committed/scenarios:ro
+      - ./booking-analytics/fixtures:/oracle/committed/booking-analytics/fixtures:ro
+      - ./contracts/vectors:/oracle/committed/contracts/vectors:ro
+      - ./contracts/currencies.json:/oracle/committed/contracts/currencies.json:ro
+
 volumes:
   kafka-data:
     labels: *labels
@@ -298,8 +334,11 @@ volumes:
     labels: *labels
   prometheus-data:
     labels: *labels
+  # Shared by every project and never removed by a teardown: run_project.sh creates it once
+  # with the track labels (KTD56).
   m2-cache:
-    labels: *labels
+    name: dc-streaming-reference-platform_m2-cache
+    external: true
 
 networks:
   default:

@@ -32,7 +32,7 @@ shift
 [ $# -gt 0 ] || { echo "run_exclusive: no command given" >&2; exit 2; }
 BUDGET_CPUS=3.0
 BUDGET_MIB=5120
-project=dc-streaming-reference-platform
+project=${COMPOSE_PROJECT_NAME:-dc-streaming-reference-platform}  # the project COMMAND starts in (KTD56)
 lockfile=${RUN_EXCLUSIVE_LOCK:-$repo/docs/evidence/raw/.run_exclusive.lock}
 
 mkdir -p "$repo/docs/evidence/raw"
