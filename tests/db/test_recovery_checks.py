@@ -135,3 +135,100 @@ def test_replay_verify(db, tmp_path, outcomes, move_digest, failure):
     else:
         assert (status, result["status"], completed) == (1, "failed", False)
         assert any(failure in f for f in result["failures"]), result["failures"]
+
+
+# ------------------------------------------------- branches added after the M4 review (KTD50)
+def test_a_halt_that_left_too_few_events_after_the_checkpoint_fails(db):
+    rec = {"expected": {"recovery": {**CRASH["expected"]["recovery"], "min_noop_reapplications": 6}}}
+    with db.connect() as conn:
+        facts = seed_crash(conn)
+        with pytest.raises(AssertionError, match="only 5 events applied after the checkpoint"):
+            recovery_steps.recovery_checks(conn, rec, facts, "on")
+
+
+@pytest.mark.parametrize(("seed", "facts_change", "min_noops", "message"), [
+    (dict(later_offsets=(), fault=True), {"taskmanager_restarts": 0}, 5, "fault log not empty"),
+    (dict(later_offsets=(), fault=False), {"taskmanager_restarts": 1}, 5, "TaskManager restarted 1 time"),
+    (dict(later_offsets=(), fault=False), {}, 6, "only 5 events applied after the checkpoint"),
+    (dict(later_offsets=(), fault=False), {"_ack_after_all": True}, 0, "passed on a run without a restart"),
+], ids=["fault-logged", "restarted", "too-few-events", "nothing-to-reapply"])
+def test_negative_control_fails_before_or_instead_of_the_resume_assertion(db, seed, facts_change, min_noops, message):
+    """FAULT=off: a failed precondition is re-raised, never taken for the expected resume failure."""
+    rec = {"expected": {"recovery": {**CRASH["expected"]["recovery"], "min_noop_reapplications": min_noops}}}
+    with db.connect() as conn:
+        facts = seed_crash(conn, **seed)
+        if facts_change.pop("_ack_after_all", False):
+            late = now_ms(conn) + 1000
+            facts["checkpoint"] = {**facts["checkpoint"], "latest_ack_timestamp_ms": late}
+        facts.update(facts_change)
+        with pytest.raises(AssertionError, match=message):
+            recovery_steps.recovery_checks(conn, rec, facts, "off")
+
+
+def test_a_later_attempt_writing_without_a_fault_fails_the_negative_control(db):
+    with db.connect() as conn:
+        attempts(conn, "job", 0, "applied", range(0, 10))
+        mark = now_ms(conn) + 1
+        conn.execute("SELECT pg_sleep(0.01)")
+        attempts(conn, "job", 0, "applied", range(10, 15))
+        attempts(conn, "job", 1, "applied", range(15, 16))
+        facts = {"checkpoint": {"id": 1, "trigger_timestamp_ms": mark, "latest_ack_timestamp_ms": mark},
+                 "taskmanager_restarts": 0, "jobs": ["job"]}
+        with pytest.raises(AssertionError, match="a task attempt other than 0 wrote"):
+            recovery_steps.recovery_checks(conn, CRASH, facts, "off")
+
+
+@pytest.mark.parametrize(("second_offsets", "message"), [
+    (range(12, 15), "did not start at the committed offsets"),
+    (range(10, 13), "were not re-applied"),
+], ids=["started-above-committed", "missing-reapplication"])
+def test_jobmanager_check_failures(db, second_offsets, message):
+    with db.connect() as conn:
+        with pytest.raises(AssertionError, match=message):
+            recovery_steps.recovery_checks(conn, JM, seed_jobmanager(conn, second_offsets), "on")
+
+
+def test_a_resubmit_is_checked_in_every_partition(db):
+    with db.connect() as conn:
+        facts = seed_jobmanager(conn, range(10, 15))
+        attempts(conn, "second", 0, "noop_retry", range(0, 3), partition=1)  # partition 1 from earliest
+        facts["committed_offsets"] = {"0": 10, "1": 2}
+        with pytest.raises(AssertionError, match=r"did not start at the committed offsets: \{1: \(0, 2\)\}"):
+            recovery_steps.recovery_checks(conn, JM, facts, "on")
+
+
+REPLAY = {"expected": {"recovery": {"kind": "full_replay", "min_noop_reapplications": 9}}}
+
+
+@pytest.mark.parametrize(("replay", "message"), [
+    ({"status": "failed", "failures": ["digests moved"], "attempts": {"noop_retry": 9}, "replay_job": "r"},
+     "replay failed"),
+    ({"status": "passed", "failures": [], "attempts": {"noop_retry": 8}, "replay_job": "r"},
+     "only 8 replayed no-ops"),
+], ids=["replay-failed", "too-few-noops"])
+def test_full_replay_check_failures(db, replay, message):
+    with db.connect() as conn:
+        with pytest.raises(AssertionError, match=message):
+            recovery_steps.recovery_checks(conn, REPLAY, {"replay": replay}, "on")
+
+
+def sample(at_ms, pressure, retries, state="RUNNING"):
+    return {"at_ms": at_ms, "source_back_pressured_ms_per_s": pressure, "ledger_retries": retries, "job_state": state}
+
+
+@pytest.mark.parametrize(("pre", "during", "message"), [
+    ([], [sample(5, 900, 3)], "no sample before the stop request"),
+    ([sample(1, 10, 0)], [], "no sample during the outage"),
+    ([sample(1, 10, 4)], [sample(5, 900, 4)], "ledgerRetries did not rise"),
+    ([sample(1, 10, 4)], [sample(5, 900, 2)], "ledgerRetries did not rise"),  # counter reset by a restart
+    ([sample(1, 500, 0)], [sample(5, 500, 3)], "is not above the pre-stop 500"),
+    ([sample(1, 10, 0), sample(2, 20, 1)], [sample(5, 900, 4, "RESTARTING")], None),
+], ids=["no-baseline", "no-outage-sample", "retries-flat", "retries-reset", "pressure-at-baseline", "passes"])
+def test_outage_evidence(pre, during, message):
+    """The outage check against its pre-stop baseline (KTD50), on synthetic samples."""
+    if message is None:
+        out = recovery_steps.outage_evidence(pre, during)
+        assert (out["ledger_retries_delta"], out["max_back_pressured_ms_per_s"], out["restarting_samples"]) == (3, 900, 1)
+    else:
+        with pytest.raises(AssertionError, match=message):
+            recovery_steps.outage_evidence(pre, during)

@@ -72,8 +72,12 @@ def test_regeneration_matches_the_committed_files(regenerated):
     ("import runpy, glob; runpy.run_path(sorted(glob.glob('/usr/local/lib/python3.12/site-packages/rfc8785/*.py'))[0])",
      "site-packages"),
     ("import marshal; marshal.loads(MARSHALLED)", "marshal.loads called from"),
+    (f"open({str(REPO / 'producer' / 'canonical.py')!r}).read()", "producer/canonical.py' is not allowed"),
+    (f"open({str(REPO / 'database' / 'migrations')!r} + '/0002_ingest.sql', 'rb').read()", "is not allowed"),
+    ("import importlib.machinery, sysconfig; importlib.machinery.SourcelessFileLoader("
+     "'m', sysconfig.get_paths()['purelib'] + '/rfc8785/__init__.py').get_code('m')", "site-packages/rfc8785"),
 ], ids=["__import__", "import_module", "sys.path", "exec", "runpy", "subprocess", "os.system", "runpy-site-packages",
-        "marshal"])
+        "marshal", "open-producer", "open-database", "sourceless-loader"])
 def test_the_audit_hook_stops_dynamic_escapes(tmp_path, body, message):
     helper = tmp_path / "author_escape.py"
     marshalled = repr(__import__("marshal").dumps(compile("x = 1", "<payload>", "exec")))

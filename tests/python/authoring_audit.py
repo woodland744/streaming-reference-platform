@@ -13,7 +13,11 @@ audit hook that stops the process at once, exit 3, on:
   file, so it is stopped; so is a helper's own exec of a string. Third-party code is not
   standard library even though site-packages sits inside its directory (KTD50).
 - marshal.load / marshal.loads, code.__new__ and ctypes events, unless the frozen import system
-  or the standard library itself is the caller (loading .pyc files).
+  or the standard library itself is the caller (loading .pyc files);
+- opening any file under site-packages (purelib, platlib) or the repo's producer/, flink/ or
+  database/ directories, whoever opens it: reading the code under test, or a .pyc of a
+  third-party module through importlib's SourcelessFileLoader, is how a helper could otherwise
+  borrow a rule it must not compute.
 """
 
 import os
@@ -27,6 +31,8 @@ PATHS = sysconfig.get_paths()
 STDLIB_DIRS = tuple({os.path.realpath(PATHS[k]) + os.sep for k in ("stdlib", "platstdlib")})
 SITE_DIRS = tuple({os.path.realpath(PATHS[k]) + os.sep for k in ("purelib", "platlib")})
 CODE_EVENTS = ("marshal.load", "marshal.loads", "code.__new__")
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+UNREADABLE = SITE_DIRS + tuple(os.path.join(REPO, d) + os.sep for d in ("producer", "flink", "database"))
 
 
 def is_stdlib(filename):
@@ -51,7 +57,13 @@ def violation(message):
 
 
 def hook(event, args):
-    if event == "import":
+    if event == "open":
+        path = args[0]
+        if isinstance(path, bytes):
+            path = os.fsdecode(path)
+        if isinstance(path, str) and os.path.realpath(path).startswith(UNREADABLE):
+            violation(f"open of {path!r} is not allowed")
+    elif event == "import":
         top = str(args[0]).split(".")[0]
         if top not in ALLOWED:
             violation(f"import of {args[0]!r} outside the standard library")

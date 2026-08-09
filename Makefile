@@ -69,6 +69,7 @@ test-java: stop-extras
 test-host: stop-extras up-core
 	$(EXCLUSIVE) test-host -- bash tests/infra/test_run_exclusive.sh
 	bash tests/infra/test_errexit.sh
+	bash tests/infra/test_stack_baseline.sh
 
 evidence-header: stop-extras
 	$(EXCLUSIVE) evidence-header -- $(DEV) python scripts/evidence.py header --postgres \
@@ -124,9 +125,10 @@ scenarios-m3:
 
 # M4 (U9, U10): every analytics scenario built phase by phase with dbt and compared with its
 # oracle; the per-scenario comparison is kept as evidence.
-analytics-oracle: stop-extras up-core
-	$(EXCLUSIVE) analytics-oracle -- $(DEV) env SRP_M4_COMPARE_DIR=docs/evidence/raw/m4/compare \
+analytics-oracle: stop-extras up-core facts
+	$(EXCLUSIVE) analytics-oracle -- $(DEV) env SRP_M4_COMPARE_DIR=docs/evidence/raw/m4/compare-$(STAMP) \
 		python -m pytest -v tests/analytics tests/db/test_manifest.py
+	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) CHECKS="--check analytics-oracle=passed"
 
 dbt-build test-dashboard slo-run demo verify analytics-demo warehouse-run warehouse-backfill benchmark-query:
 	$(NOT_YET)

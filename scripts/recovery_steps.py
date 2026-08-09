@@ -275,6 +275,10 @@ def recovery_checks(conn, s, facts, fault):
             try:
                 assert_resumed(before, later, ack_s, resume, rec)
             except AssertionError as exc:
+                # Only the re-application assertion is the expected failure; a precondition
+                # failing (too few events after the checkpoint) proves nothing and is re-raised.
+                if "were not re-applied" not in str(exc):
+                    raise
                 out["resume_assertion_fails_as_expected"] = str(exc)
             else:
                 raise AssertionError("the resume assertion passed on a run without a restart")
@@ -294,6 +298,26 @@ def recovery_checks(conn, s, facts, fault):
         out["committed_offsets"] = committed
     out.update(assert_resumed(before, later, ack_s, resume, rec))
     return out
+
+
+def outage_evidence(pre, samples):
+    """The outage against the samples before the stop request, not against zero (KTD50). The
+    retry counter is per task attempt, so the outage's retries are its rise from the last
+    pre-stop value; when retries run out the task fails and restarts (RESTARTING)."""
+    assert pre, "no sample before the stop request: no baseline"
+    assert samples, "no sample during the outage"
+    base_pressure = max((x.get("source_back_pressured_ms_per_s") or 0) for x in pre)
+    base_retries = pre[-1].get("ledger_retries") or 0
+    pressure = max((x.get("source_back_pressured_ms_per_s") or 0) for x in samples)
+    retries = max((x.get("ledger_retries") or 0) for x in samples)
+    assert retries - base_retries > 0, f"ledgerRetries did not rise during the outage ({base_retries} -> {retries})"
+    assert pressure > base_pressure, f"backpressure {pressure} ms/s is not above the pre-stop {base_pressure}"
+    states = [x.get("job_state") for x in samples]
+    return {"pre_stop_samples": len(pre), "outage_samples": len(samples),
+            "pre_stop_max_back_pressured_ms_per_s": base_pressure, "max_back_pressured_ms_per_s": pressure,
+            "pre_stop_ledger_retries": base_retries, "max_ledger_retries": retries,
+            "ledger_retries_delta": retries - base_retries,
+            "restarting_samples": states.count("RESTARTING"), "sample_errors": sum("error" in x for x in samples)}
 
 
 def check_generated(db, seed, count, manifest_path, report_path, samples_path, outage_path):
@@ -324,27 +348,8 @@ def check_generated(db, seed, count, manifest_path, report_path, samples_path, o
             digests["stream"] = conn.execute(DIGESTS).fetchone()
             return {"ledger_rows": len(got), "distinct_coordinates": len(coords)}
 
-        def outage_seen():
-            """Compared with the samples before the stop request, not with zero (KTD50). The
-            retry counter is per task attempt, so the outage's retries are its rise from the last
-            pre-stop value; when retries run out the task fails and restarts (RESTARTING)."""
-            assert pre, "no sample before the stop request: no baseline"
-            assert samples, "no sample during the outage"
-            base_pressure = max((x.get("source_back_pressured_ms_per_s") or 0) for x in pre)
-            base_retries = pre[-1].get("ledger_retries") or 0
-            pressure = max((x.get("source_back_pressured_ms_per_s") or 0) for x in samples)
-            retries = max((x.get("ledger_retries") or 0) for x in samples)
-            assert retries - base_retries > 0, f"ledgerRetries did not rise during the outage ({base_retries} -> {retries})"
-            assert pressure > base_pressure, f"backpressure {pressure} ms/s is not above the pre-stop {base_pressure}"
-            states = [x.get("job_state") for x in samples]
-            return {"pre_stop_samples": len(pre), "outage_samples": len(samples),
-                    "pre_stop_max_back_pressured_ms_per_s": base_pressure, "max_back_pressured_ms_per_s": pressure,
-                    "pre_stop_ledger_retries": base_retries, "max_ledger_retries": retries,
-                    "ledger_retries_delta": retries - base_retries,
-                    "restarting_samples": states.count("RESTARTING"), "sample_errors": sum("error" in x for x in samples)}
-
         record("no_event_lost", no_event_lost)
-        record("retries_and_backpressure_during_outage", outage_seen)
+        record("retries_and_backpressure_during_outage", lambda: outage_evidence(pre, samples))
 
     loader_db = "srp_loader_" + uuid.uuid4().hex[:12]
     loader_run = "loader-" + loader_db

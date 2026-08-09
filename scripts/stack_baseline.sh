@@ -26,6 +26,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 baseline="$repo/docs/evidence/raw/.stack-baseline"
 accepted="$repo/docs/evidence/raw/stack-baseline-accepted.log"
 project=dc-streaming-reference-platform
+cgroup_root=${SRP_CGROUP_ROOT:-/sys/fs/cgroup}  # tests/infra/test_stack_baseline.sh points it elsewhere
 mkdir -p "$repo/docs/evidence/raw"
 touch "$baseline"
 fail() { echo "stack_baseline: $*" >&2; exit 1; }
@@ -48,7 +49,7 @@ entry() { awk -v s="$1" '$1 == s' "$2"; }
 cgroup_events() {  # SERVICE: "max N oom N oom_kill N" from the running container's cgroup
   local id cg
   id=$(container_of "$1")
-  cg=$(ls -d /sys/fs/cgroup/system.slice/docker-"$id".scope 2>/dev/null || ls -d /sys/fs/cgroup/docker/"$id")
+  cg=$(ls -d "$cgroup_root"/system.slice/docker-"$id".scope 2>/dev/null || ls -d "$cgroup_root"/docker/"$id")
   awk '$1 == "max" || $1 == "oom" || $1 == "oom_kill" {printf "%s%s %s", (n++ ? " " : ""), $1, $2} END {print ""}' \
     "$cg/memory.events"
 }
@@ -63,7 +64,12 @@ case "${1:-}" in
     while read -r service id _; do
       [ -n "$service" ] || continue
       state=$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}' "$id" 2>/dev/null || true)
-      [ -n "$state" ] || continue  # removed (make down): nothing to judge
+      if [ -z "$state" ]; then
+        # Removed (make down): its exit can no longer be judged, so the log says so.
+        now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        echo "$now removed $service $id: gone before this up; its exit was not judged" >> "$accepted"
+        continue
+      fi
       read -r running oom code <<< "$state"
       if [ "$running" = false ] && { [ "$oom" = true ] || { [ "$code" != 0 ] && [ "$code" != 143 ]; }; }; then
         fail "$service ($id) stopped abnormally (OOMKilled=$oom, exit $code); inspect it before starting the stack again"
