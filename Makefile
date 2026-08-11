@@ -77,6 +77,7 @@ test-host: stop-extras up-core
 	bash tests/infra/test_stack_baseline.sh
 	bash tests/infra/test_run_project.sh
 	bash tests/infra/test_oracle_isolation.sh
+	bash tests/infra/test_runtime_secrets.sh
 
 # The oracle container (KTD57): filesystem walk, regeneration with a byte-for-byte drift check,
 # and the reference replay of the analytics expectations with its planted-error control.

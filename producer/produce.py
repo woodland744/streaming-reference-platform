@@ -21,8 +21,7 @@ from datetime import datetime, timezone
 import psycopg
 from confluent_kafka import Producer
 
-from database import migrate
-from producer import canonical, scenarios, topics
+from producer import canonical, credentials, scenarios, topics
 
 OBSERVER = "observer"
 
@@ -106,7 +105,7 @@ def main(argv=None):
     parser.add_argument("--dsn", default="", help="database the job writes to, for barriers")
     parser.add_argument("--barrier-timeout", type=float, default=180.0)
     args = parser.parse_args(argv)
-    conninfo = psycopg.conninfo.make_conninfo(args.dsn, user=OBSERVER, password=migrate.role_password(OBSERVER))
+    conninfo = psycopg.conninfo.make_conninfo(args.dsn, user=OBSERVER, password=credentials.password(OBSERVER))
     if args.generated:
         from producer import generator
 

@@ -56,9 +56,24 @@ COMBINATIONS = {
 BUDGET_CPUS = 3.0
 BUDGET_MIB = 5 * 1024
 
+# KTD58: only dev mounts the repo. A runtime service holds at most its own role's password, and
+# the superuser password only reaches postgres (POSTGRES_PASSWORD) and dev (PGPASSWORD).
+REPO_MOUNT_SERVICES = {"dev"}
+OWN_ROLE = {"producer": "observer", "warehouse-runner": "warehouse_runner", "dashboard": "dashboard_reader"}
+SUPERUSER_SECRETS = {"POSTGRES_PASSWORD": {"postgres"}, "PGPASSWORD": {"dev"}}
+SECRET_FILES = ("compose.yaml", "Makefile", ".env", "database")
+# KTD57: the oracle's mounts, exactly (repo-relative source, target), all read-only.
+ORACLE_MOUNTS = {("oracle", "/oracle/bin"), ("scripts/authoring", "/oracle/authoring"),
+                 ("tests/python/authoring_audit.py", "/oracle/audit/authoring_audit.py"),
+                 ("scenarios", "/oracle/committed/scenarios"),
+                 ("booking-analytics/fixtures", "/oracle/committed/booking-analytics/fixtures"),
+                 ("contracts/vectors", "/oracle/committed/contracts/vectors"),
+                 ("contracts/currencies.json", "/oracle/committed/contracts/currencies.json")}
+
 # Every negative control a passing run must have rejected (tests/infra/negative/<reason>.yaml).
-REQUIRED_NEGATIVES = {"bind_outside_repo", "cap_add", "docker_socket", "host_network", "over_budget",
-                      "privileged", "swap_not_capped", "unlabelled", "user_mismatch"}
+REQUIRED_NEGATIVES = {"bind_outside_repo", "cap_add", "docker_socket", "foreign_secret", "host_network",
+                      "oracle_mounts", "over_budget", "privileged", "repo_mount", "swap_not_capped", "unlabelled",
+                      "user_mismatch"}
 
 # Service keys this stack uses. Anything else is rejected, so a new isolation-relevant key
 # cannot pass unnoticed; the keys below it get their own named reasons.
@@ -167,6 +182,38 @@ def check_service_isolation(fail, name, svc, repo_root):
             fail("port_not_localhost", f"{name} publishes {port.get('published')} on {port.get('host_ip') or 'all interfaces'}")
 
 
+def check_secrets(fail, name, svc, repo_root):
+    """KTD58: no repo mount and no mount of a credential-bearing file outside dev; no password in
+    a service's environment but its own role's (and the superuser's only where it belongs)."""
+    for mount in svc.get("volumes") or []:
+        if mount.get("type") != "bind" or name in REPO_MOUNT_SERVICES:
+            continue
+        source = (mount.get("source") or "").rstrip("/")
+        if source == repo_root.rstrip("/") or inside(repo_root, source):
+            fail("repo_mount", f"{name} mounts the repo root")
+        elif inside(source, repo_root):
+            rel = source[len(repo_root.rstrip("/")) + 1:]
+            if rel in SECRET_FILES or any(rel.startswith(f + "/") for f in SECRET_FILES):
+                fail("secret_mount", f"{name} mounts {rel}")
+    for key in sorted(svc.get("environment") or {}):
+        if "PASSWORD" not in key or (name in REPO_MOUNT_SERVICES and key != "POSTGRES_PASSWORD"):
+            continue
+        if key in SUPERUSER_SECRETS:
+            if name not in SUPERUSER_SECRETS[key]:
+                fail("foreign_secret", f"{name} holds {key}")
+        elif key != f"SRP_{(OWN_ROLE.get(name) or '-').upper()}_PASSWORD":
+            fail("foreign_secret", f"{name} holds {key}")
+
+
+def check_oracle_mounts(fail, svc, repo_root):
+    """KTD57: the oracle mounts exactly ORACLE_MOUNTS, every one read-only."""
+    mounts = svc.get("volumes") or []
+    pinned = {(m.get("source", "")[len(repo_root.rstrip("/")) + 1:] if inside(m.get("source", ""), repo_root) else
+               m.get("source"), m.get("target")) for m in mounts}
+    if pinned != ORACLE_MOUNTS or not all(m.get("type") == "bind" and m.get("read_only") for m in mounts):
+        fail("oracle_mounts", "the oracle's mounts differ from the pinned set or are not all read-only")
+
+
 def check_config(config, host, repo):
     violations = []
 
@@ -198,6 +245,9 @@ def check_config(config, host, repo):
         if svc.get("user") != expected_users[user]:
             fail("user_mismatch", f"{name} runs as {svc.get('user')!r}, expected {expected_users[user]!r}")
         check_service_isolation(fail, name, svc, host["repo_root"])
+        check_secrets(fail, name, svc, host["repo_root"])
+        if name == "oracle":
+            check_oracle_mounts(fail, svc, host["repo_root"])
         if "build" in svc:
             for image in dockerfile_unpinned(repo, svc["build"].get("dockerfile", "Dockerfile")):
                 fail("unpinned_image", f"{name} builds FROM {image}")

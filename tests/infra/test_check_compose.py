@@ -17,6 +17,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 CHECKER = REPO / "scripts" / "check_compose.py"
+sys.path.insert(0, str(REPO / "scripts"))
+import check_compose  # noqa: E402
 
 if not os.environ.get("SRP_FACTS"):
     pytest.fail("SRP_FACTS is not set; run these tests through `make test-py`", pytrace=False)
@@ -28,8 +30,8 @@ ROOT = HOST["repo_root"]
 
 # Process uids the KTD2 users resolve to inside the official images.
 UIDS = {"flink": 9999, "postgres": 999, "nobody": 65534, "appuser": 1000}
-NEGATIVES = ["bind_outside_repo", "cap_add", "docker_socket", "host_network", "over_budget",
-             "privileged", "swap_not_capped", "unlabelled", "user_mismatch"]
+NEGATIVES = ["bind_outside_repo", "cap_add", "docker_socket", "foreign_secret", "host_network", "oracle_mounts",
+             "over_budget", "privileged", "repo_mount", "swap_not_capped", "unlabelled", "user_mismatch"]
 CORE = ["kafka", "postgres", "flink-jobmanager", "flink-taskmanager"]
 DEMO = CORE + ["warehouse-runner", "dashboard", "prometheus", "grafana"]
 
@@ -180,6 +182,9 @@ def no_negatives():
         "swap_not_capped": mutated(svc("kafka", memswap_limit=str(2 * 768 * 1024**2))),
         "unlabelled": mutated(drop_labels),
         "user_mismatch": mutated(svc("postgres", user="0:0")),
+        "repo_mount": mutated(add_volume("producer", ROOT, "/repo")),
+        "foreign_secret": mutated(lambda cfg: cfg["services"]["producer"]["environment"].update(PGPASSWORD="x")),
+        "oracle_mounts": mutated(add_volume("oracle", f"{ROOT}/producer", "/oracle/committed/renamed")),
     }
 
 
@@ -498,22 +503,37 @@ def test_containers_of_another_project_of_this_repo_count_only_toward_the_budget
     assert result.returncode == 0, result.stdout
 
 
-ORACLE_MOUNTS = {("oracle", "/oracle/bin"), ("scripts/authoring", "/oracle/authoring"),
-                 ("tests/python/authoring_audit.py", "/oracle/audit/authoring_audit.py"),
-                 ("scenarios", "/oracle/committed/scenarios"),
-                 ("booking-analytics/fixtures", "/oracle/committed/booking-analytics/fixtures"),
-                 ("contracts/vectors", "/oracle/committed/contracts/vectors"),
-                 ("contracts/currencies.json", "/oracle/committed/contracts/currencies.json")}
-
-
 def test_the_oracle_mounts_only_fixtures_and_oracle_scripts_read_only():
     """KTD57: no repo mount, nothing of producer/, flink/, database/ or the dbt models, and every
     mount read-only; the image is built from the bare Python base (oracle target)."""
     oracle = VALID["services"]["oracle"]
     mounts = {(os.path.relpath(m["source"], ROOT), m["target"]) for m in oracle["volumes"]}
-    assert mounts == ORACLE_MOUNTS
-    assert all(m["type"] == "bind" and m.get("read_only") for m in oracle["volumes"])
+    assert mounts == check_compose.ORACLE_MOUNTS
     assert oracle["build"]["target"] == "oracle"
     dockerfile = (REPO / "Dockerfile").read_text("utf-8")
     stage = dockerfile.split(" AS oracle\n", 1)[1].split("\nFROM ", 1)[0]
     assert "pip install" not in stage and "COPY" not in stage
+
+
+def runtime_env(service, key, value):
+    def change(cfg):
+        cfg["services"][service].setdefault("environment", {})[key] = value
+    return change
+
+
+@pytest.mark.parametrize(("reason", "change"), [
+    ("repo_mount", add_volume("dashboard", ROOT, "/repo")),
+    ("secret_mount", add_volume("producer", f"{ROOT}/compose.yaml", "/x/compose.yaml")),
+    ("secret_mount", add_volume("warehouse-runner", f"{ROOT}/database", "/x/database")),
+    ("foreign_secret", runtime_env("producer", "SRP_LOADER_PASSWORD", "x")),
+    ("foreign_secret", runtime_env("dashboard", "POSTGRES_PASSWORD", "x")),
+    ("foreign_secret", runtime_env("probe", "SRP_OBSERVER_PASSWORD", "x")),
+    ("foreign_secret", runtime_env("dev", "POSTGRES_PASSWORD", "x")),
+    ("oracle_mounts", add_volume("oracle", f"{ROOT}/producer", "/oracle/committed/renamed")),
+    ("oracle_mounts", lambda cfg: cfg["services"]["oracle"]["volumes"][0].update(read_only=False)),
+], ids=["repo-root", "compose-yaml", "database-dir", "other-role", "superuser-in-dashboard", "probe-password",
+        "dev-postgres-password", "oracle-extra-mount", "oracle-writable"])
+def test_runtime_secrets_and_oracle_mounts_fail_with_their_reason(tmp_path, reason, change):
+    """KTD57, KTD58: each rule fails on its own case; the live config passes them (above)."""
+    result = run(write_facts(tmp_path, mutated(change)))
+    assert result.returncode == 1 and f"FAIL {reason}:" in result.stdout, result.stdout

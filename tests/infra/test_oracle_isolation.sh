@@ -2,7 +2,8 @@
 # Controls for the oracle container (KTD57): the oracle check passes as composed, and fails at
 # the step under test when (1) a directory of the implementation is mounted into it (the
 # filesystem walk), or (2) a committed fixture differs by one byte from what the helpers write
-# (the byte-for-byte regeneration). Each run is a `compose run` of the oracle service with one
+# (the byte-for-byte regeneration), or (3) the implementation is mounted under an innocent name,
+# inside or outside /oracle (the content walk and the image manifest). Each run is a `compose run` of the oracle service with one
 # extra mount; the changed fixture is a copy in a mkdtemp directory under docs/evidence/raw.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -43,6 +44,21 @@ if [ "$status" -ne 0 ] && [[ "$problems" == *"forbidden directory /oracle/commit
    && [ -z "$(field regeneration)$(field replay)" ]; then
   pass "a mounted producer/ fails the filesystem walk, and only the walk"
 else fail "a mounted producer/ was not caught by the walk (exit $status): $problems"; fi
+
+# Renamed mounts: a name check alone would miss these; the content walk must not.
+oracle renamed-inside -v "$repo/producer:/oracle/committed/fixtures-extra:ro"
+problems=$(field walk)
+if [ "$status" -ne 0 ] && [[ "$problems" == *"/oracle/committed/fixtures-extra/canonical.py: imports"* ]] \
+   && [ -z "$(field regeneration)$(field replay)" ]; then
+  pass "producer/ mounted under an innocent name in /oracle fails the content walk"
+else fail "a renamed producer/ mount was not caught (exit $status): $problems"; fi
+
+oracle renamed-outside -v "$repo/database:/usr/local/share/misc-data:ro"
+problems=$(field walk)
+if [ "$status" -ne 0 ] && [[ "$problems" == *"/usr/local/share/misc-data/migrate.py: not one of the image's files"* ]] \
+   && [ -z "$(field regeneration)$(field replay)" ]; then
+  pass "database/ mounted under an innocent name outside /oracle fails the image manifest"
+else fail "a renamed database/ mount was not caught (exit $status): $problems"; fi
 
 cp scenarios/duplicate.json "$scratch/duplicate.json"
 printf ' ' >> "$scratch/duplicate.json"

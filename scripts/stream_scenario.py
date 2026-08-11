@@ -28,8 +28,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 
-from database import migrate  # noqa: E402
-from producer import canonical, scenarios, topics  # noqa: E402
+from producer import canonical, credentials, scenarios, topics  # noqa: E402
 
 DB_PREFIXES = ("srp_stream_", "srp_loader_")
 TOPIC_PREFIX = "booking-"
@@ -70,6 +69,8 @@ def create_db(name, run):
     guard_db(name)
     with admin() as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    from database import migrate  # dev only: creating a database is a superuser step (KTD58)
+
     migrate.migrate(f"dbname={name}")
     with psycopg.connect(dbname=name, autocommit=True) as conn:
         conn.execute("CREATE TABLE public.srp_scenario_run (run text PRIMARY KEY)")
@@ -112,7 +113,7 @@ def delete_topic(topic, run):
 
 def observer(db):
     return psycopg.connect(host="postgres", dbname=db, user="observer",
-                           password=migrate.role_password("observer"), autocommit=True)
+                           password=credentials.password("observer"), autocommit=True)
 
 
 def late_event_ids(s):
@@ -214,7 +215,7 @@ def check(db, name, manifest_path, report_path, recovery_path=None, fault="on"):
     create_db(loader_db, loader_run)
     try:
         def loader_digests():
-            with psycopg.connect(dbname=loader_db, user="loader", password=migrate.role_password("loader"),
+            with psycopg.connect(dbname=loader_db, user="loader", password=credentials.password("loader"),
                                  autocommit=True) as lconn, psycopg.connect(dbname=loader_db, autocommit=True) as su:
                 load.load(lconn, name)
                 digests["loader"] = assert_matches(su, name)

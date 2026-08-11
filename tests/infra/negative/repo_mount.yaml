@@ -1,0 +1,6 @@
+# Negative control (KTD58): a runtime service mounting the repo root, where compose.yaml holds
+# the superuser password and database/ every role's local default.
+services:
+  producer:
+    volumes:
+      - .:/repo:ro

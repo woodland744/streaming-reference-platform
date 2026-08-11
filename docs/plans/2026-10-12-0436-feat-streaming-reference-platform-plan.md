@@ -398,6 +398,11 @@ All KTDs were decided by team lead (autonomous).
 - KTD56. **Each CI, oracle and scenario run uses a compose project of its own.** Decided by team lead (cross-track rule), implemented after the M4 review.
   - **Naming:** `scripts/run_project.sh KIND MAKE_ARGS...` runs `make` with `COMPOSE_PROJECT_NAME=dc-streaming-reference-platform-run-<kind>-<UTC stamp>-<6 hex>`. The run brings up its own stack, and the script then tears down only that project with `down -v --remove-orphans`, whether the run passed or failed.
   - **Teardown is refused for any other name.** `run_project.sh down` refuses, before any docker call, every name that is not a run project: the interactive project `dc-streaming-reference-platform` (`make up`/`make down`), foreign names, and names with trailing text.
+  - **Ownership is a marker, not a name (CLAUDE.md refinement):**
+    - Each run draws a random 128-bit owner token, exported as `SRP_RUN_OWNER`.
+    - Every container, network and volume carries it as the label `jobs.run`. Image build labels do not, so images are not rebuilt per run.
+    - `down PROJECT TOKEN` removes a project only if every resource in it carries that token; otherwise it refuses with exit 3 and touches nothing.
+    - The teardown runs from an EXIT, INT and TERM trap set as soon as the name and token exist.
   - **Targets:** `make ci`, `analytics-oracle`, `scenario`, `scenarios-m2`, `scenarios-m3` and `scenarios-evidence` go through it. The real recipes are the `*-steps` targets.
   - **Project-aware scripts:**
     - `run_exclusive.sh` stays the preflight, and sees services as running only in the run's own project. A run beside the interactive stack is therefore refused on budget.
@@ -410,16 +415,44 @@ All KTDs were decided by team lead (autonomous).
   - **Proof:** `tests/infra/test_run_project.sh` (in `make test-host`):
     - With the run's core stack up (project A), it starts postgres in a second run project B and tears B down. B's container, network and volume are gone, and every A container (same Id, StartedAt and state) and every A volume is unchanged.
     - With a docker shim, the refusals make no docker call, and a run whose `make` fails still tears down exactly its own project, once.
+    - A second token cannot tear B down, and B is unchanged afterwards.
+    - With the shim, bad tokens are refused, and a run interrupted by SIGINT to its process group still tears down its project from the trap.
 - KTD57. **The oracle runs where the implementation is not present.** Decided by team lead (cross-track rule), implemented after the M4 review.
   - **Image:** the `oracle` compose service uses image target `oracle`: the same digest-pinned `python:3.12-slim` base with no third-party package (`pip` only).
   - **Mounts:** read-only, and only these: `oracle/`, `scripts/authoring/`, the audit hook, `scenarios/`, `booking-analytics/fixtures/`, `contracts/vectors/` and `contracts/currencies.json`. There is no repo mount, and nothing of `producer/`, `loader/`, `database/`, `flink/` or the dbt models.
   - **`oracle/check.py` (run by `make oracle-check`, part of `make ci`):**
-    1. walks the whole filesystem (except /proc, /sys, /dev). No directory named producer, loader, database, flink, dbt, warehouse-runner or workspace, and no third-party package, may exist, and /oracle must hold exactly its four mounts;
+    1. walks the whole filesystem (except /proc, /sys, /dev) **by content** (CLAUDE.md refinement: a mount can be renamed):
+       - Every file outside /oracle must match the image's own manifest (path and SHA-256), which the image build writes to `/opt/oracle-image.sha256`. The exceptions are Docker's runtime files (hosts, hostname, resolv.conf, docker-init, .dockerenv). The 14 root-only image files cannot be hashed and are checked by path.
+       - Every file under /oracle must be Python that imports only the standard library, JSON, or the helpers' README. Committed files must lie in the regenerated directories or be `currencies.json`.
+       - Second layer: no directory may be named producer, loader, database, flink, dbt, warehouse-runner or workspace, no third-party package may be installed, and /oracle must hold exactly its four mounts.
     2. runs every authoring helper under the audit hook (kept as the second layer) into a scratch directory, and requires the output to equal the committed fixtures byte for byte (49 files);
     3. replays every analytics expectation with `oracle/replay.py`, an independent standard-library derivation of the rules from the scenario inputs, which shares no code with the dbt models, the loader or the helpers;
     4. plants six errors in copies of the expectations, and requires the replay to report exactly each one's key.
   - **Replay scope:** every expected key of every phase of the 9 analytics scenarios, including publication and metric values. The metric filters are read from the expectation as queries. The ingestion expectations of the stream-only scenarios are not replayed; they stay checked by the contract and loader tests against both implementations.
-  - **Controls:** `tests/infra/test_oracle_isolation.sh` (in `make test-host`) shows that mounting `producer/` into the container fails the walk and only the walk, and that a one-byte change to a committed fixture fails the regeneration at exactly that file. `tests/python/test_reference_replay.py` runs the replay and the planted errors in `dev` as well, and checks that `oracle/` imports only the standard library. `tests/infra/test_check_compose.py` pins the oracle's mounts and its image stage.
+  - **Controls:** `tests/infra/test_oracle_isolation.sh` (in `make test-host`) shows that:
+    - mounting `producer/` into the container fails the walk and only the walk;
+    - `producer/` mounted under an innocent name in /oracle fails the content rule;
+    - `database/` mounted under an innocent name outside /oracle fails the image manifest;
+    - a one-byte change to a committed fixture fails the regeneration at exactly that file.
+  - **Pinned mounts:** a `check_compose` rule (`oracle_mounts`) pins the oracle's mounts exactly, read-only included, with a rendered negative control (`tests/infra/negative/oracle_mounts.yaml`: `producer/` under an innocent name). `tests/python/test_reference_replay.py` runs the replay and the planted errors in `dev` as well, and checks that `oracle/` imports only the standard library. `tests/infra/test_check_compose.py` pins the oracle's mounts and its image stage.
+- KTD58. **Runtime services never mount the repo root.** Decided by team lead (cross-track rule), implemented after the M4 review. compose.yaml holds the superuser password, and `database/migrate.py` holds every role's local default (`<role>-local`). Before this change the `x-python` anchor mounted `.:/workspace:ro` into warehouse-runner, dashboard, producer and probe.
+  - **Mounts, all read-only:**
+    - warehouse-runner: `booking-analytics/dbt`, whose profile holds only its own role's default;
+    - dashboard: `booking-analytics/dashboard`;
+    - producer: `producer/`, `scripts/stream_scenario.py`, `scripts/recovery_steps.py`, `scenarios/`, `booking-analytics/fixtures/` and `contracts/`, which is all the producer and its scenario steps use;
+    - probe: nothing, because it has no code yet; M7 gives it its package;
+    - dev alone keeps the repo mount.
+  - **Credentials:** each runtime service holds only its own role's password, as `SRP_<ROLE>_PASSWORD` in its environment (producer: observer, warehouse-runner: warehouse_runner, dashboard: dashboard_reader).
+    - `producer/credentials.py` reads it. It falls back to the migrator's value only where `database/` exists, which is dev.
+    - Steps that need the superuser or another role (create and drop databases, the loader digests) run in dev, and import the migrator only there.
+  - **Flink services:** they mount no repo code except `flink-client`, which mounts `flink/target`. The job jar's default credential is `ingest_writer`'s own, and that is the role the job runs as.
+  - **Policy, rendered:** `check_compose` rules fail any other case, each with a rendered negative control and further checker tests:
+    - `repo_mount`: the repo root, or a parent of it, mounted outside dev;
+    - `secret_mount`: `compose.yaml`, `Makefile`, `.env` or `database/` mounted outside dev;
+    - `foreign_secret`: a password variable other than the service's own role's, or the superuser password anywhere but postgres (`POSTGRES_PASSWORD`) and dev (`PGPASSWORD`).
+  - **Policy, live:** `tests/infra/test_runtime_secrets.sh` (in `make test-host`) passes the superuser password, every role's password and the migrator's default pattern to a scan on stdin, never in argv or a file. The scan searches the environment and every file inside producer, warehouse-runner, dashboard and probe. Each finds exactly its own role, and probe finds nothing.
+    - Control: the producer with the repo mounted, as before this change, holds the superuser password and the role defaults.
+    - Control: dev finds them too.
 - KTD33 (renumbered from a duplicate KTD28). **Nested `run_exclusive.sh` calls run under the outer lock.** Decided by implementer (autonomous), M0 review fixes; hardened after the M1 review. The outer call exports `RUN_EXCLUSIVE_HOLDER`. An inner call whose inherited fd 9 is the lock file runs `flock -n 9` on it, which succeeds only because that open file description already holds the lock; with any other fd 9, or none, it opens the lock file and takes the lock normally, so neither the variable nor an fd on the lock file alone can bypass it. That is what lets `make ci` run `check-compose` and `test-py` as exclusive steps of one exclusive run. The dev-running and budget checks still apply to inner calls.
 - KTD34 (renumbered from a duplicate KTD29). **One facts directory per `make` run.** Decided by implementer (autonomous), M0 review fixes. The `facts` target collects only when `$(FACTS)` does not exist yet, so targets in the same run (`make ci`) share one snapshot. `docker_facts.sh` still refuses to overwrite an existing directory.
 

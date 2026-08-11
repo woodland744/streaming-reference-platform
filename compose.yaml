@@ -11,9 +11,16 @@ name: dc-streaming-reference-platform
 #   submit = core + flink-client                     2.30 CPUs, 3904 MiB
 # scripts/check_compose.py enforces the limits, users, labels and isolation rules.
 
+x-build-labels: &build-labels
+  jobs.team: dc
+  jobs.repo: streaming-reference-platform
+
+# Every container, network and volume also carries its run's owner token (KTD56): teardown
+# removes a run project only if all of it carries the token of the run tearing it down.
 x-labels: &labels
   jobs.team: dc
   jobs.repo: streaming-reference-platform
+  jobs.run: "${SRP_RUN_OWNER:-interactive}"
 
 x-python: &python
   build:
@@ -22,7 +29,7 @@ x-python: &python
     args:
       UID: "${UID:-1000}"
       GID: "${GID:-1000}"
-    labels: *labels
+    labels: *build-labels
   image: dc-streaming-reference-platform-python-runtime:local
   user: "${UID:-1000}:${GID:-1000}"
   init: true
@@ -30,14 +37,15 @@ x-python: &python
   labels: *labels
   environment:
     TZ: UTC
-  volumes:
-    - .:/workspace:ro
+  # No repo mount here (KTD58): compose.yaml and database/ hold the superuser password and every
+  # role's local default. Each runtime service mounts, read-only, only the code it runs and
+  # gets only its own role's password; dev alone mounts the repo.
 
 x-flink: &flink
   build:
     context: .
     target: flink-job
-    labels: *labels
+    labels: *build-labels
   image: dc-streaming-reference-platform-flink-job:local
   user: flink
   labels: *labels
@@ -155,6 +163,11 @@ services:
     memswap_limit: 512m
     # M0 placeholder: loads the runner's dependencies and idles. U13 replaces it.
     command: ["python", "-c", "import signal, dbt.version, psycopg, prometheus_client; signal.pause()"]
+    environment:
+      TZ: UTC
+      SRP_WAREHOUSE_RUNNER_PASSWORD: "${SRP_WAREHOUSE_RUNNER_PASSWORD:-warehouse_runner-local}"
+    volumes:
+      - ./booking-analytics/dbt:/workspace/booking-analytics/dbt:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import psycopg"]
       interval: 30s
@@ -175,6 +188,11 @@ services:
       - --server.address=0.0.0.0
       - --server.headless=true
       - --browser.gatherUsageStats=false
+    environment:
+      TZ: UTC
+      SRP_DASHBOARD_READER_PASSWORD: "${SRP_DASHBOARD_READER_PASSWORD:-dashboard_reader-local}"
+    volumes:
+      - ./booking-analytics/dashboard:/workspace/booking-analytics/dashboard:ro
     ports:
       - "127.0.0.1:${DC_DASHBOARD_PORT:-18501}:8501"
     healthcheck:
@@ -254,13 +272,27 @@ services:
     volumes:
       - ./flink/target:/opt/job:ro
 
+  # The producer and the scenario steps that run beside it (KTD58): its package, the two step
+  # scripts, the scenarios and fixtures they replay and the contracts they validate against.
+  # It reads and waits as observer, the only password it holds.
   producer:
     <<: *python
     profiles: [tools]
     cpus: 0.20
     mem_limit: 256m
     memswap_limit: 256m
+    environment:
+      TZ: UTC
+      SRP_OBSERVER_PASSWORD: "${SRP_OBSERVER_PASSWORD:-observer-local}"
+    volumes:
+      - ./producer:/workspace/producer:ro
+      - ./scripts/stream_scenario.py:/workspace/scripts/stream_scenario.py:ro
+      - ./scripts/recovery_steps.py:/workspace/scripts/recovery_steps.py:ro
+      - ./scenarios:/workspace/scenarios:ro
+      - ./booking-analytics/fixtures:/workspace/booking-analytics/fixtures:ro
+      - ./contracts:/workspace/contracts:ro
 
+  # M7's probe has no code yet, so it mounts nothing of the repo and holds no password (KTD58).
   probe:
     <<: *python
     profiles: [tools]
@@ -276,7 +308,7 @@ services:
       args:
         UID: "${UID:-1000}"
         GID: "${GID:-1000}"
-      labels: *labels
+      labels: *build-labels
     image: dc-streaming-reference-platform-dev:local
     profiles: [tools]
     cpus: 1.00
@@ -303,7 +335,7 @@ services:
       args:
         UID: "${UID:-1000}"
         GID: "${GID:-1000}"
-      labels: *labels
+      labels: *build-labels
     image: dc-streaming-reference-platform-oracle:local
     profiles: [tools]
     user: "${UID:-1000}:${GID:-1000}"

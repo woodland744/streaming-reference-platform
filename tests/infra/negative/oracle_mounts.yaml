@@ -1,0 +1,5 @@
+# Negative control (KTD57): the implementation mounted into the oracle under an innocent name.
+services:
+  oracle:
+    volumes:
+      - ./producer:/oracle/committed/fixtures-extra:ro

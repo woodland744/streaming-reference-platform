@@ -1,8 +1,13 @@
 """The oracle check (KTD57), run in the `oracle` compose service: python -I /oracle/bin/check.py.
 
-1. Filesystem walk: the container holds no implementation. No directory named producer, loader,
-   database, flink, dbt, warehouse-runner or workspace exists anywhere, no third-party package is
-   installed (the only *.dist-info allowed is pip's), and /oracle holds only the mounts below.
+1. Filesystem walk, by content: every file outside /oracle must be one of the image's own (its
+   path and SHA-256 in the manifest the image build wrote), except the few files Docker itself
+   puts into every container. Under /oracle, every file must be a Python file importing only the
+   standard library, a JSON file, or the helpers' README; committed files must also lie in the
+   regenerated directories (checked byte for byte in step 2) or be currencies.json. A mount
+   cannot pass by being renamed. As a second layer, no directory named producer, loader,
+   database, flink, dbt, warehouse-runner or workspace may exist, no third-party package may be
+   installed (only pip's *.dist-info), and /oracle must hold exactly its four mounts.
 2. Regeneration: every authoring helper runs (under the audit hook, the second layer) into a
    scratch directory, and the output must equal the committed fixtures byte for byte.
 3. Reference replay: oracle/replay.py derives every analytics expectation from the inputs; it
@@ -12,6 +17,8 @@
 Prints one JSON report and exits 0 only if every step holds.
 """
 
+import ast
+import hashlib
 import json
 import os
 import subprocess
@@ -31,10 +38,65 @@ FORBIDDEN_DIRS = {"producer", "loader", "database", "flink", "dbt", "warehouse-r
                   "rfc8785", "jsonschema", "psycopg", "confluent_kafka"}
 ALLOWED_DIST_INFO = {"pip"}
 SKIP = ("/proc", "/sys", "/dev")
+MANIFEST = "/opt/oracle-image.sha256"
+# Files Docker writes into every container at run time (and docker-init, for init: true).
+DOCKER_MANAGED = {"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/sbin/docker-init", "/usr/sbin/docker-init",
+                  "/.dockerenv"}
+STDLIB = set(sys.stdlib_module_names) | {"replay"}
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def image_manifest():
+    with open(MANIFEST, "rb") as f:
+        rows = [line.split(b"  ", 1) for line in f.read().split(b"\n") if line]
+    return {os.fsdecode(path): digest.decode() for digest, path in rows}
+
+
+def oracle_file_problem(path):
+    """None if a file under /oracle is allowed by its content, else why not."""
+    rel = os.path.relpath(path, ROOT)
+    with open(path, "rb") as f:
+        data = f.read()
+    if path.endswith(".py"):
+        try:
+            tree = ast.parse(data, filename=path)
+        except SyntaxError:
+            return "unparsable Python"
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {a.name.split(".")[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        if imported - STDLIB:
+            return f"imports {sorted(imported - STDLIB)}"
+    elif path.endswith(".json"):
+        try:
+            json.loads(data.decode("utf-8"))
+        except ValueError:
+            return "not JSON"
+    elif rel != "authoring/README.md":
+        return "neither Python, JSON nor the helpers' README"
+    if rel.startswith("committed/"):
+        inner = rel[len("committed/"):]
+        if inner != "contracts/currencies.json" and not inner.startswith(tuple(g + "/" for g in GENERATED)):
+            return "committed file outside the regenerated directories"
+    elif rel.endswith(".json"):
+        return "JSON outside committed/"
+    return None
 
 
 def walk():
-    found, dist_info, entries = [], [], 0
+    manifest = image_manifest()
+    found, dist_info, entries, files_checked, unreadable = [], [], 0, 0, 0
+    problems = []
     for top, dirs, files in os.walk("/", followlinks=False):
         if top.startswith(SKIP):
             dirs[:] = []
@@ -45,14 +107,33 @@ def walk():
                 found.append(os.path.join(top, d))
             if d.endswith(".dist-info"):
                 dist_info.append(d)
+        for name in files:
+            path = os.path.join(top, name)
+            if os.path.islink(path) or not os.path.isfile(path) or path == MANIFEST or path in DOCKER_MANAGED:
+                continue
+            files_checked += 1
+            if path.startswith(ROOT + os.sep):
+                why = oracle_file_problem(path)
+                if why:
+                    problems.append(f"{path}: {why}")
+            elif not os.access(path, os.R_OK):
+                # Root-only image files (apt locks, shadow) cannot be hashed, and are as unreadable
+                # to the helpers as to this check; they must still be image paths.
+                unreadable += 1
+                if path not in manifest:
+                    problems.append(f"{path}: not one of the image's files (unreadable)")
+            elif manifest.get(path) != sha256(path):
+                problems.append(f"{path}: not one of the image's files")
     packages = sorted({d.split("-")[0].lower() for d in dist_info})
     mounts = sorted(os.listdir(ROOT))
-    problems = [f"forbidden directory {p}" for p in found]
+    problems += [f"forbidden directory {p}" for p in found]
     problems += [f"third-party package {p}" for p in packages if p not in ALLOWED_DIST_INFO]
     if set(mounts) != EXPECTED_MOUNTS:
         problems.append(f"/oracle holds {mounts}")
-    return {"entries_walked": entries, "skipped": list(SKIP), "dist_info": sorted(dist_info),
-            "oracle_mounts": mounts, "committed": sorted(os.listdir(COMMITTED)), "problems": problems}
+    return {"entries_walked": entries, "files_checked_by_content": files_checked - unreadable,
+            "unreadable_image_paths": unreadable, "image_manifest_files": len(manifest),
+            "skipped": list(SKIP), "dist_info": sorted(dist_info), "oracle_mounts": mounts,
+            "committed": sorted(os.listdir(COMMITTED)), "problems": problems}
 
 
 def files_under(root):

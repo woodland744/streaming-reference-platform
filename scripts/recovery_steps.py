@@ -31,8 +31,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 
-from database import migrate  # noqa: E402
-from producer import canonical, scenarios  # noqa: E402
+from producer import canonical, credentials, scenarios  # noqa: E402
 from stream_scenario import Report, attempted_coordinates, create_db, drop_db, observer  # noqa: E402
 
 REST = "http://flink-jobmanager:8081"
@@ -356,7 +355,7 @@ def check_generated(db, seed, count, manifest_path, report_path, samples_path, o
     create_db(loader_db, loader_run)
     try:
         def same():
-            with psycopg.connect(dbname=loader_db, user="loader", password=migrate.role_password("loader"),
+            with psycopg.connect(dbname=loader_db, user="loader", password=credentials.password("loader"),
                                  autocommit=True) as lconn, psycopg.connect(dbname=loader_db, autocommit=True) as su:
                 load.load_emissions(lconn, emissions)
                 digests["loader"] = su.execute(DIGESTS).fetchone()

@@ -39,7 +39,13 @@ ENV TZ=UTC \
     LANG=C.UTF-8 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
-RUN groupadd -g "${GID}" app && useradd -u "${UID}" -g "${GID}" -m -d /home/app app
+RUN groupadd -g "${GID}" app && useradd -u "${UID}" -g "${GID}" -m -d /home/app app \
+ && mkdir /oracle
+# The image's own files by content: oracle/check.py allows a file outside /oracle only if its
+# path and SHA-256 are in this manifest, so nothing mounted or added later passes unnoticed.
+RUN find / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -print0 \
+      | xargs -0 sha256sum > /opt/oracle-image.sha256.tmp \
+ && mv /opt/oracle-image.sha256.tmp /opt/oracle-image.sha256
 WORKDIR /oracle
 USER ${UID}:${GID}
 
