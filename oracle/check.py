@@ -3,7 +3,7 @@
 1. Filesystem walk, by content: every file outside /oracle must be one of the image's own (its
    path and SHA-256 in the manifest the image build wrote), except the few files Docker itself
    puts into every container. Under /oracle, every file must be a Python file importing only the
-   standard library, a JSON file, or the helpers' README; committed files must also lie in the
+   standard library or a JSON file (the helpers' README is not mounted); committed files must lie in the
    regenerated directories (checked byte for byte in step 2) or be currencies.json. A mount
    cannot pass by being renamed. As a second layer, no directory named producer, loader,
    database, flink, dbt, warehouse-runner or workspace may exist, no third-party package may be
@@ -62,8 +62,9 @@ def image_manifest():
     return {os.fsdecode(path): digest.decode() for digest, path in rows}
 
 
-# Every file /oracle may hold, by place and kind: the two oracle scripts, the authoring helpers
-# and their README, the audit hook, and JSON in the committed generated trees plus currencies.json.
+# Every file /oracle may hold, by place and kind: the two oracle scripts, the authoring helpers,
+# the audit hook, and JSON in the committed generated trees plus currencies.json. The helpers'
+# README is not mounted, so no free text can stand in for a file here.
 ORACLE_SCRIPTS = {"bin/check.py", "bin/replay.py", "audit/authoring_audit.py"}
 
 
@@ -89,8 +90,6 @@ def oracle_file_problem(path):
     helper = rel.startswith("authoring/author_") and rel.endswith(".py") and rel.count("/") == 1
     if rel in ORACLE_SCRIPTS or helper:
         return stdlib_only(data, path)
-    if rel == "authoring/README.md":
-        return None if data.isascii() and b"\0" not in data and len(data) < 65536 else "not the helpers' README"
     if rel.startswith("committed/"):
         inner = rel[len("committed/"):]
         if not (inner == "contracts/currencies.json" or inner.startswith(tuple(g + "/" for g in GENERATED))):

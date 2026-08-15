@@ -63,7 +63,9 @@ OWN_ROLE = {"producer": "observer", "warehouse-runner": "warehouse_runner", "das
 SUPERUSER_SECRETS = {"POSTGRES_PASSWORD": {"postgres"}, "PGPASSWORD": {"dev"}}
 SECRET_FILES = ("compose.yaml", "Makefile", ".env", "database")
 # KTD57: the oracle's mounts, exactly (repo-relative source, target), all read-only.
-ORACLE_MOUNTS = {("oracle", "/oracle/bin"), ("scripts/authoring", "/oracle/authoring"),
+ORACLE_MOUNTS = {("oracle", "/oracle/bin"),
+                 *{(f"scripts/authoring/{h}", f"/oracle/authoring/{h}")
+                   for h in ("author_cases.py", "author_fixtures.py", "author_vectors.py")},
                  ("tests/python/authoring_audit.py", "/oracle/audit/authoring_audit.py"),
                  ("scenarios", "/oracle/committed/scenarios"),
                  ("booking-analytics/fixtures", "/oracle/committed/booking-analytics/fixtures"),

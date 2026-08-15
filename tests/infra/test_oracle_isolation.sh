@@ -77,6 +77,13 @@ if [ "$status" -ne 0 ] && [[ "$problems" == *"/usr/local/share/misc-data/migrate
   pass "database/ mounted under an innocent name outside /oracle fails the image manifest"
 else fail "a renamed database/ mount was not caught (exit $status): $problems"; fi
 
+# A file mounted where the helpers' README would be (it is not mounted) fails the walk.
+oracle readme -v "$repo/producer/canonical.py:/oracle/authoring/README.md:ro"
+problems=$(field walk)
+if [ "$status" -ne 0 ] && [[ "$problems" == *"/oracle/authoring/README.md: not an expected oracle file"* ]]; then
+  pass "producer/canonical.py mounted as the authoring README fails the walk"
+else fail "a file mounted as the README was not caught (exit $status): $problems"; fi
+
 cp scenarios/duplicate.json "$scratch/duplicate.json"
 printf ' ' >> "$scratch/duplicate.json"
 oracle drift -v "$scratch/duplicate.json:/oracle/committed/scenarios/duplicate.json:ro"

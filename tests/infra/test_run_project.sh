@@ -88,6 +88,7 @@ mkdir -p "$work/bin"
 cat > "$work/bin/docker" <<'SHIM'
 #!/usr/bin/env bash
 echo "docker $*" >> "$SHIM_LOG"
+case "$*" in *" down -v "*) sleep "${SHIM_DOWN_DELAY:-0}" ;; esac
 exit 0
 SHIM
 chmod +x "$work/bin/docker"
@@ -145,6 +146,75 @@ if [ "$intr_status" -eq 130 ] && [[ "$project" =~ ^dc-streaming-reference-platfo
   pass "an interrupted run tears down its project from the trap and re-raises SIGINT (exit $intr_status)"
 else
   fail "interrupted run: exit $intr_status, project '$project': $(cat "$work/intr.log") / $(cat "$work/shim.log")"
+fi
+
+# The three cases below start a run in the background with a long make target that records its
+# process group, and act on it while make sleeps.
+printf 'long:\n\tps -o pgid= -p $$$$ > "$(PGID_FILE)"; exec sleep 300\n' > "$work/long.mk"
+start_long() {  # start_long NAME [DELAY]: sets runner, project, pgid_file
+  pgid_file="$work/$1.pgid"
+  : > "$work/shim.log"
+  rm -f "$pgid_file"
+  SHIM_LOG="$work/shim.log" SHIM_DOWN_DELAY="${2:-0}" PATH="$work/bin:$PATH" \
+    bash scripts/run_project.sh "$1" -f "$work/long.mk" long PGID_FILE="$pgid_file" > "$work/$1.log" 2>&1 &
+  runner=$!
+  for _ in $(seq 100); do [ -s "$pgid_file" ] && break; sleep 0.1; done
+  project=$(sed -n 's/^run_project: \(dc-[a-z0-9-]*\)$/\1/p' "$work/$1.log")
+}
+
+# Liveness is the run's flock, not its PID: with the run's shell SIGKILLed, make still holds the
+# lock, so `down` is refused; once make's group is gone, `down` is allowed.
+start_long orphan
+read -r orphan_token _ < "$markers/$project"
+kill -KILL "$runner"
+wait "$runner" 2> /dev/null || true
+set +e
+shim bash scripts/run_project.sh down "$project" "$orphan_token" > "$work/orphan-down-1.log" 2>&1
+while_alive=$?
+kill -TERM -- "-$(tr -d ' ' < "$pgid_file")"
+for _ in $(seq 50); do ps -o pid= -g "$(tr -d ' ' < "$pgid_file")" > /dev/null || break; sleep 0.1; done
+shim bash scripts/run_project.sh down "$project" "$orphan_token" > "$work/orphan-down-2.log" 2>&1
+after_exit=$?
+set -e
+if [ "$while_alive" -eq 3 ] && grep -q "still holds its lock" "$work/orphan-down-1.log" && [ "$after_exit" -eq 0 ] \
+   && [ ! -e "$markers/$project" ]; then
+  pass "down is refused while an orphaned make holds the run's lock, allowed once it exits"
+else
+  fail "orphaned run: refused $while_alive ($(cat "$work/orphan-down-1.log")), then $after_exit ($(cat "$work/orphan-down-2.log"))"
+fi
+
+# TERM reaches the trap at once: the run tears down within seconds, not after make's 300 s.
+start_long prompt
+began=$(date +%s)
+kill -TERM "$runner"
+set +e
+wait "$runner"
+prompt_status=$?
+set -e
+took=$(( $(date +%s) - began ))
+if [ "$prompt_status" -eq 143 ] && [ "$took" -le 15 ] && grep -q "torn down" "$work/prompt.log" \
+   && ! ps -o pid= -g "$(tr -d ' ' < "$pgid_file")" > /dev/null; then
+  pass "TERM during a long target tears down in ${took}s and stops make (exit 143)"
+else
+  fail "prompt TERM: exit $prompt_status after ${took}s: $(cat "$work/prompt.log")"
+fi
+
+# A second TERM during the teardown (the down takes 4 s here) does not cut it short.
+start_long secondterm 4
+kill -TERM "$runner"
+for _ in $(seq 50); do grep -q "tearing down" "$work/secondterm.log" && break; sleep 0.1; done
+sleep 1
+kill -TERM "$runner" 2> /dev/null || true
+set +e
+wait "$runner"
+second_status=$?
+set -e
+downs=$(grep -c " down -v " "$work/shim.log" || true)
+if [ "$second_status" -eq 143 ] && grep -q "torn down" "$work/secondterm.log" && [ "$downs" -eq 1 ] \
+   && [ ! -e "$markers/$project" ]; then
+  pass "a TERM during the teardown is ignored: it finishes and leaves nothing"
+else
+  fail "second TERM: exit $second_status, downs $downs: $(cat "$work/secondterm.log")"
 fi
 
 # Live: a run killed (SIGTERM to its group) after its make started postgres: the project is gone.

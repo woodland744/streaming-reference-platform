@@ -8,11 +8,16 @@
 #
 # Ownership is a marker, not a name: the run draws a random owner token and writes it, with its
 # PID, to docs/evidence/raw/.run-owner/<project>; every container, network and volume of its
-# project carries the token as the label jobs.run (compose.yaml). Teardown needs that marker
-# file and its token, removes the project only if everything in it carries the token, and from
-# outside the run (`down`) refuses while the owning process is alive. A project with no marker
-# is refused before any docker call. The run tears down from an EXIT, INT and TERM trap set as
-# soon as the name and token exist, and re-raises INT and TERM.
+# project carries the token as the label jobs.run (compose.yaml). The run also holds a flock on
+# docs/evidence/raw/.run-owner/<project>.lock through fd 8, which make, compose and every other
+# child inherit, so the lock is held while any process of the run lives, even after the run's
+# own shell was killed. Teardown needs the marker file and its token and removes the project only
+# if everything in it carries the token; from outside the run (`down`) it also needs `flock -n`
+# on the lock, so it refuses while anything of the run is alive. A project with no marker is
+# refused before any docker call.
+# Signals: make runs in its own process group in the background while this shell waits, so INT
+# and TERM reach the trap at once; the trap forwards the signal to make's group, waits for it
+# (TERM after 10 s), tears down with INT and TERM ignored, and re-raises the signal.
 #
 # Usage: bash scripts/run_project.sh KIND MAKE_ARGS...        run `make MAKE_ARGS` in a new run project
 #        bash scripts/run_project.sh down PROJECT OWNER_TOKEN tear down a run project this token owns
@@ -46,9 +51,16 @@ down() {  # down PROJECT TOKEN [external]: only a run project whose marker holds
   [ -f "$markers/$project" ] || { echo "run_project: refusing: $project has no owner marker" >&2; return 3; }
   read -r marker_token marker_pid < "$markers/$project"
   [ "$marker_token" = "$token" ] || { echo "run_project: refusing: the marker of $project holds another token" >&2; return 3; }
-  if [ -n "$external" ] && kill -0 "$marker_pid" 2> /dev/null; then
-    echo "run_project: refusing: the run that owns $project (pid $marker_pid) is still alive" >&2
-    return 3
+  if [ -n "$external" ]; then
+    if kill -0 "$marker_pid" 2> /dev/null; then
+      echo "run_project: refusing: the run that owns $project (pid $marker_pid) is still alive" >&2
+      return 3
+    fi
+    exec 7> "$markers/$project.lock"
+    if ! flock -n 7; then
+      echo "run_project: refusing: a process of the run that owns $project still holds its lock" >&2
+      return 3
+    fi
   fi
   set +e
   ( set -e; owned "$project" "$token" )
@@ -57,7 +69,7 @@ down() {  # down PROJECT TOKEN [external]: only a run project whose marker holds
   [ "$rc" -eq 0 ] || { echo "run_project: refusing to tear down $project: not everything in it carries this run's owner token" >&2; return 3; }
   docker compose --project-directory "$repo" -f "$repo/compose.yaml" -p "$project" --profile '*' \
     down -v --remove-orphans --timeout 30
-  rm -f "$markers/$project"
+  rm -f "$markers/$project" "$markers/$project.lock"
 }
 
 case "${1:-}" in
@@ -79,15 +91,32 @@ project="$base-run-$kind-$stamp-$nonce"
 export COMPOSE_PROJECT_NAME=$project SRP_RUN_OWNER=$token
 
 status=1
-teardown() {  # teardown [SIGNAL]: tear down this run's project, then exit or re-raise SIGNAL
-  trap - EXIT INT TERM
+make_pid=""
+stop_make() {  # stop_make SIGNAL: forward SIGNAL to make's group, then TERM and KILL if it lingers
+  [ -n "$make_pid" ] || return 0
+  kill -s "$1" -- "-$make_pid" 2> /dev/null || return 0
+  local waited=0
+  while kill -0 "$make_pid" 2> /dev/null; do
+    sleep 0.5
+    waited=$((waited + 1))
+    [ "$waited" -ne 20 ] || kill -s TERM -- "-$make_pid" 2> /dev/null || true
+    [ "$waited" -ne 40 ] || kill -s KILL -- "-$make_pid" 2> /dev/null || true
+  done
+}
+teardown() {  # teardown [SIGNAL]: stop make, tear down this run's project, then exit or re-raise
+  trap '' INT TERM   # a second signal must not cut the teardown short
+  trap - EXIT
   local down_status
   set +e
+  [ -z "${1:-}" ] || stop_make "$1"
+  echo "run_project: tearing down $project"
   ( set -e; down "$project" "$token" )
   down_status=$?
   echo "run_project: $project torn down (exit $down_status); run exit $status"
   [ "$status" -ne 0 ] || status=$down_status
+  exec 8>&-
   if [ -n "${1:-}" ]; then
+    trap - "$1"
     kill -s "$1" $$
   fi
   exit "$status"
@@ -97,6 +126,8 @@ trap 'status=130; teardown INT' INT
 trap 'status=143; teardown TERM' TERM
 mkdir -p "$markers"
 echo "$token $$" > "$markers/$project"
+exec 8> "$markers/$project.lock"
+flock -n 8 || { echo "run_project: cannot lock $project" >&2; exit 1; }
 
 # The Maven cache outlives every run: an external volume, created once with the track labels.
 if ! docker volume inspect "$cache" > /dev/null 2>&1; then
@@ -104,7 +135,12 @@ if ! docker volume inspect "$cache" > /dev/null 2>&1; then
 fi
 
 echo "run_project: $project"
+set -m   # make gets a process group of its own (and default INT handling) to forward signals to
+make -C "$repo" "$@" < /dev/null &   # no terminal input for a background group
+make_pid=$!
+set +m
 set +e
-( set -e; make -C "$repo" "$@" )
+wait "$make_pid"
 status=$?
 set -e
+make_pid=""

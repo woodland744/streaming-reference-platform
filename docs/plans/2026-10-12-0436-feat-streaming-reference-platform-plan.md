@@ -404,6 +404,8 @@ All KTDs were decided by team lead (autonomous).
     - `down PROJECT TOKEN` removes a project only if every resource in it carries that token; otherwise it refuses with exit 3 and touches nothing.
     - The teardown runs from an EXIT, INT and TERM trap set as soon as the name and token exist, and re-raises INT and TERM after tearing down.
     - **Marker file (rev-dc review):** the run writes its token and PID to `docs/evidence/raw/.run-owner/<project>`. `down` needs that file and its token, so a run-pattern project without a marker is refused before any docker call. From outside the run, `down` also refuses while the owning PID is alive. The marker is removed with the project.
+    - **Liveness by flock (M4 acceptance):** the run holds a flock on `<project>.lock` through fd 8, which every child inherits. An external `down` needs `flock -n` on it, so it refuses while any process of the run lives, including a make left running after the run's own shell was SIGKILLed.
+    - **Prompt signals:** make runs in its own process group in the background (stdin from /dev/null) while the shell `wait`s, so INT and TERM reach the trap at once. The trap forwards the signal to make's group, sends TERM after 10 s and KILL after 20 s, then tears down. During the teardown INT and TERM are ignored, so a second signal cannot cut it short; afterwards the signal is re-raised.
   - **Targets:** `make ci`, `analytics-oracle`, `scenario`, `scenarios-m2`, `scenarios-m3` and `scenarios-evidence` go through it. The real recipes are the `*-steps` targets.
   - **Project-aware scripts:**
     - `run_exclusive.sh` stays the preflight, and sees services as running only in the run's own project. A run beside the interactive stack is therefore refused on budget.
@@ -421,6 +423,9 @@ All KTDs were decided by team lead (autonomous).
     - B is refused while its owner's PID is alive.
     - A foreign run-pattern project with no marker is refused with no docker call.
     - Live: a run is killed with SIGTERM to its group after its make has started postgres. It exits 143, and nothing of its project is left: no container, volume, network or marker.
+    - With the run's shell SIGKILLed mid-make, `down` is refused ("still holds its lock") while the orphaned make lives, and allowed once its group exits.
+    - TERM during a 300 s target tears down within seconds and stops make.
+    - A second TERM during a 4 s teardown is ignored: it prints "torn down", calls down once and leaves no marker.
 - KTD57. **The oracle runs where the implementation is not present.** Decided by team lead (cross-track rule), implemented after the M4 review.
   - **Image:** the `oracle` compose service uses image target `oracle`: the same digest-pinned `python:3.12-slim` base with no third-party package (`pip` only).
   - **Mounts:** read-only, and only these: `oracle/`, `scripts/authoring/`, the audit hook, `scenarios/`, `booking-analytics/fixtures/`, `contracts/vectors/` and `contracts/currencies.json`. There is no repo mount, and nothing of `producer/`, `loader/`, `database/`, `flink/` or the dbt models.
@@ -429,7 +434,7 @@ All KTDs were decided by team lead (autonomous).
        - Every file outside /oracle must match the image's own manifest (path and SHA-256), which the image build writes to `/opt/oracle-image.sha256`. The exceptions are Docker's runtime files (hosts, hostname, resolv.conf, docker-init, .dockerenv). The 14 root-only image files cannot be hashed and are checked by path.
        - Under /oracle every file must be an expected one, by place and content (rev-dc review). Anything else is rejected, including any `.java`, `.sql` or other `.py`. The expected files are:
          - `bin/check.py`, `bin/replay.py` and `audit/authoring_audit.py`, standard library only;
-         - `authoring/author_*.py`, standard library only, and the helpers' README;
+         - `authoring/author_*.py`, standard library only. The helpers are mounted file by file and their README is not mounted (M4 acceptance), so no free text sits under /oracle. Control: `producer/canonical.py` mounted as `/oracle/authoring/README.md` fails the walk;
          - JSON files in the committed generated trees, plus `committed/contracts/currencies.json`.
        - Second layer: no directory may be named producer, loader, database, flink, dbt, warehouse-runner or workspace, no third-party package may be installed, and /oracle must hold exactly its four mounts.
     2. runs every authoring helper under the audit hook (kept as the second layer) into a scratch directory, and requires the output to equal the committed fixtures byte for byte (49 files);
@@ -438,7 +443,7 @@ All KTDs were decided by team lead (autonomous).
        - For each analytics scenario the check also asserts the analytics replay's assumption: nothing rejected, nothing retried, every emission accepted once.
     4. plants errors in copies of the expectations, and requires the replay to report exactly each one's key: six analytics errors and five ingestion errors (a rejection reason, a final booking, a retry's origin, a missing accepted emission, a collision).
   - **Replay scope:** every expected key of every phase of the 9 analytics scenarios, including publication and metric values; the metric filters are read from the expectation as queries. Also the ingestion expectations of all 19 scenarios. Late classification is stream timing and is not replayed.
-  - **Residual risk (rev-dc review):** the same author wrote the rules on both sides: the hand-typed expectations, and `replay.py`'s derivation of them from the plan and the requirement. The replay catches slips and inconsistencies between the two. It cannot catch a rule that author misread the same way in both. Only review against the requirement text covers that.
+  - **Residual risk (rev-dc review):** the same author wrote the rules on both sides: the hand-typed expectations, and `replay.py`'s derivation of them from the plan and the requirement. This holds for the analytics replay and for the ingestion replay alike: the contract checks, retries, identity and revision conflicts, tombstones and final bookings were all derived by the author of the expectations. The replay catches slips and inconsistencies between the two. It cannot catch a rule that author misread the same way in both. Only review against the requirement text covers that.
   - **Controls:** `tests/infra/test_oracle_isolation.sh` (in `make test-host`) shows that:
     - mounting `producer/` into the container fails the walk and only the walk;
     - `producer/` mounted under an innocent name in /oracle fails the content rule;
@@ -457,6 +462,9 @@ All KTDs were decided by team lead (autonomous).
     - `producer/credentials.py` reads it. It falls back to the migrator's value only where `database/` exists, which is dev.
     - Steps that need the superuser or another role (create and drop databases, the loader digests) run in dev, and import the migrator only there.
   - **Flink services:** they mount no repo code except `flink-client`, which mounts `flink/target`. The job jar's default credential is `ingest_writer`'s own, and that is the role the job runs as.
+    - The live test also scans the JobManager, the TaskManager and a flink-client container (M4 acceptance). Their images have no Python, so `tests/infra/secret_scan_tar.py`, run in the oracle service, reads `docker export` of each container plus its bind mounts and volumes, and opens every jar and every jar inside a jar.
+    - JobManager and TaskManager hold no secret (4786 files and 276042 jar entries scanned).
+    - flink-client holds only ingest_writer's own default, found among other places at `booking-job.jar!dc/srp/job/JobConfig.class`, which shows the scan reaches jar entries.
   - **Policy, rendered:** `check_compose` rules fail any other case, each with a rendered negative control and further checker tests:
     - `repo_mount`: the repo root, or a parent of it, mounted outside dev;
     - `secret_mount`: `compose.yaml`, `Makefile`, `.env` or `database/` mounted outside dev;

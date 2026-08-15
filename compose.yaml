@@ -350,7 +350,10 @@ services:
     command: ["python", "-I", "/oracle/bin/check.py"]
     volumes:
       - ./oracle:/oracle/bin:ro
-      - ./scripts/authoring:/oracle/authoring:ro
+      # the three helpers file by file: their README is not mounted, so no unchecked text lands here
+      - ./scripts/authoring/author_cases.py:/oracle/authoring/author_cases.py:ro
+      - ./scripts/authoring/author_fixtures.py:/oracle/authoring/author_fixtures.py:ro
+      - ./scripts/authoring/author_vectors.py:/oracle/authoring/author_vectors.py:ro
       - ./tests/python/authoring_audit.py:/oracle/audit/authoring_audit.py:ro
       - ./scenarios:/oracle/committed/scenarios:ro
       - ./booking-analytics/fixtures:/oracle/committed/booking-analytics/fixtures:ro
