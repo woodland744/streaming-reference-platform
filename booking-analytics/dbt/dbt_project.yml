@@ -15,6 +15,12 @@ models:
   booking_analytics:
     +materialized: run_scoped
     +pre-hook: "{{ assert_sealed() }}"
+    # Views over the run-scoped marts, in schema published, readable by dashboard_reader (KTD59).
+    published:
+      +materialized: view
+      +schema: published
+      +grants:
+        select: ["dashboard_reader"]
 
 vars:
   run_id: ""

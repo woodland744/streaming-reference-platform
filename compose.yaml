@@ -193,6 +193,8 @@ services:
       SRP_DASHBOARD_READER_PASSWORD: "${SRP_DASHBOARD_READER_PASSWORD:-dashboard_reader-local}"
     volumes:
       - ./booking-analytics/dashboard:/workspace/booking-analytics/dashboard:ro
+      - ./booking-analytics/metrics.py:/workspace/booking-analytics/metrics.py:ro
+      - ./booking-analytics/sql/metrics:/workspace/booking-analytics/sql/metrics:ro
     ports:
       - "127.0.0.1:${DC_DASHBOARD_PORT:-18501}:8501"
     healthcheck:

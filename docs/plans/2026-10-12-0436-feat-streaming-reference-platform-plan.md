@@ -454,7 +454,7 @@ All KTDs were decided by team lead (autonomous).
 - KTD58. **Runtime services never mount the repo root.** Decided by team lead (cross-track rule), implemented after the M4 review. compose.yaml holds the superuser password, and `database/migrate.py` holds every role's local default (`<role>-local`). Before this change the `x-python` anchor mounted `.:/workspace:ro` into warehouse-runner, dashboard, producer and probe.
   - **Mounts, all read-only:**
     - warehouse-runner: `booking-analytics/dbt`, whose profile holds only its own role's default;
-    - dashboard: `booking-analytics/dashboard`;
+    - dashboard: `booking-analytics/dashboard`, plus `booking-analytics/metrics.py` and `booking-analytics/sql/metrics` since M5;
     - producer: `producer/`, `scripts/stream_scenario.py`, `scripts/recovery_steps.py`, `scenarios/`, `booking-analytics/fixtures/` and `contracts/`, which is all the producer and its scenario steps use;
     - probe: nothing, because it has no code yet; M7 gives it its package;
     - dev alone keeps the repo mount.
@@ -472,6 +472,38 @@ All KTDs were decided by team lead (autonomous).
   - **Policy, live:** `tests/infra/test_runtime_secrets.sh` (in `make test-host`) passes the superuser password, every role's password and the migrator's default pattern to a scan on stdin, never in argv or a file. The scan searches the environment and every file inside producer, warehouse-runner, dashboard and probe. Each finds exactly its own role, and probe finds nothing.
     - Control: the producer with the repo mounted, as before this change, holds the superuser password and the role defaults.
     - Control: dev finds them too.
+- KTD59. **The published layer of M5, ahead of U13.** Decided by implementer (autonomous), M5.
+  - **Why now:** U11's metrics read only published views and U12 reads the publication pointer, but the plan places both in U13 (M6). M5 therefore adds the minimum, and U13 keeps the run state machine, validation and rollback.
+  - **Migration 0008:**
+    - `ops.publication`: the published generations, append-only.
+    - `ops.published_pointer`: one row, NULL until the first publication.
+    - `ops.publish(run_id, base_run_id)`: SECURITY DEFINER with `search_path = pg_catalog, pg_temp`. It is KTD10's compare-and-swap: it publishes only while the pointer still equals the base, returns false otherwise, and accepts only sealed runs.
+    - `published.pointer` (run, publication time, source cutoff = the run's seal time) and `published.currency`, for dashboard_reader.
+  - **Published views:** they are dbt models (`models/published/`), materialized as views in schema `published`, with `select` granted to dashboard_reader.
+    - Each one holds the rows of the run-scoped mart or fact for published runs only: `mart_booking_daily`, `mart_fee_daily` and `fct_booking`. A run that was never published therefore returns nothing.
+    - They are dbt models rather than a migration because the wh tables they read exist only after the first build.
+    - warehouse_runner gets CREATE on `published`; no definer function has it on its path.
+    - `generate_schema_name` keeps a model's custom schema name as written.
+  - **Who publishes until U13:** the M5 harness (`compare.publish_clean`), which publishes a fixture run over the current pointer when its build passed and it has no unresolved key. Every analytics scenario's `publication` and `published_phase` expectations come out exactly.
+- KTD60. **Metric SQL and dashboard details.** Decided by implementer (autonomous), M5.
+  - **SQL parameters:** each of the seven files in `booking-analytics/sql/metrics/` takes `run_id`, a half-open date range, `currency` and `regions` (NULL = all, `unknown` included).
+  - **metrics.py:** `metrics.Filter` holds the inclusive UTC range the dashboard and the oracle state, and passes `date_to` + 1 day to the SQL.
+  - **Cancellation rate:** a ratio of sums in SQL. An empty cohort has no rate; the dashboard shows "—" and an explanation, never 0 %.
+  - **Trend series:** booking counts by UTC booking date, and fee amounts in integer minor units by UTC fee effective date. No floats.
+  - **Detail table:** it leaves deleted bookings out, as the metrics do.
+  - **Dashboard reads:**
+    - It connects as dashboard_reader, from `SRP_DASHBOARD_READER_PASSWORD`.
+    - It reads the pointer once at the top of each script run and passes that run ID to every query.
+    - It caches by (host and database, run, filter, currencies), so another run or another database never reuses an entry.
+  - **Pointer-move test:** `views.QUERY_LOG` records every query's run and file. `views.AFTER_FIRST_QUERY` is a test-only hook called once after the first metric query of a script run; the test moves the pointer through it.
+  - **Controls:** the M5 mutation controls run in a scratch clone of HEAD (`scripts/m5_controls.sh`, `make m5-evidence`). Each control must fail at the assertion under test, and every restore is verified with `git diff --quiet`. The controls are:
+    - the pointer read per query;
+    - the rate as a mean of ratios;
+    - the published filter removed;
+    - `date_to` passed inclusive to the SQL;
+    - an empty cohort shown as 0 %.
+  - **Scenario:** `cancellation-cohorts` (20th scenario, 10th analytics) was added through the authoring helper, so the ratio-of-sums rule has an oracle where it differs from the mean of ratios: north 1/1 and south 0/3 give 1/4. The reference replay agrees with it.
+  - **Not done:** the plan's screenshot (a supplement only) is not taken. The stack has no browser, and AppTest checks every rendered value.
 - KTD33 (renumbered from a duplicate KTD28). **Nested `run_exclusive.sh` calls run under the outer lock.** Decided by implementer (autonomous), M0 review fixes; hardened after the M1 review. The outer call exports `RUN_EXCLUSIVE_HOLDER`. An inner call whose inherited fd 9 is the lock file runs `flock -n 9` on it, which succeeds only because that open file description already holds the lock; with any other fd 9, or none, it opens the lock file and takes the lock normally, so neither the variable nor an fd on the lock file alone can bypass it. That is what lets `make ci` run `check-compose` and `test-py` as exclusive steps of one exclusive run. The dev-running and budget checks still apply to inner calls.
 - KTD34 (renumbered from a duplicate KTD29). **One facts directory per `make` run.** Decided by implementer (autonomous), M0 review fixes. The `facts` target collects only when `$(FACTS)` does not exist yet, so targets in the same run (`make ci`) share one snapshot. `docker_facts.sh` still refuses to overwrite an existing directory.
 

@@ -1,0 +1,170 @@
+{
+  "scenario": "cancellation-cohorts",
+  "description": "One cancelled booking in north and three confirmed in south on one day. A multi-region cancellation rate is the ratio of sums (1/4), not the mean of the regions' ratios (1/2); a cancelled booking counts as a booking but carries no active value.",
+  "covers": [
+    "R21",
+    "KTD11",
+    "test matrix: dashboard filter (multi-region ratio)"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "cc-e1",
+        "event_type": "booking_created",
+        "booking_id": "CC1",
+        "booking_version": 1,
+        "event_time": "2026-11-02T09:00:00.000000Z",
+        "emitted_at": "2026-11-02T09:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-11-02T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 10000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 1,
+      "event": {
+        "event_id": "cc-e2",
+        "event_type": "booking_created",
+        "booking_id": "CC2",
+        "booking_version": 1,
+        "event_time": "2026-11-02T09:10:00.000000Z",
+        "emitted_at": "2026-11-02T09:10:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-11-02T09:10:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e3",
+      "partition": 2,
+      "event": {
+        "event_id": "cc-e3",
+        "event_type": "booking_created",
+        "booking_id": "CC3",
+        "booking_version": 1,
+        "event_time": "2026-11-02T09:20:00.000000Z",
+        "emitted_at": "2026-11-02T09:20:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-11-02T09:20:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "status": "confirmed",
+        "amount_minor": 30000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e4",
+      "partition": 1,
+      "event": {
+        "event_id": "cc-e4",
+        "event_type": "booking_created",
+        "booking_id": "CC4",
+        "booking_version": 1,
+        "event_time": "2026-11-02T09:30:00.000000Z",
+        "emitted_at": "2026-11-02T09:30:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-11-02T09:30:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "status": "confirmed",
+        "amount_minor": 40000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e5",
+      "partition": 0,
+      "event": {
+        "event_id": "cc-e5",
+        "event_type": "booking_cancelled",
+        "booking_id": "CC1",
+        "booking_version": 2,
+        "event_time": "2026-11-02T09:40:00.000000Z",
+        "emitted_at": "2026-11-02T09:40:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-11-02T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "cancelled",
+        "amount_minor": 10000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e2",
+      "e3",
+      "e4",
+      "e5"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "late_possible": [],
+    "bookings": [
+      {
+        "booking_id": "CC1",
+        "booking_version": 2,
+        "status": "cancelled",
+        "amount_minor": 10000,
+        "currency": "EUR",
+        "booked_at": "2026-11-02T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e5"
+      },
+      {
+        "booking_id": "CC2",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR",
+        "booked_at": "2026-11-02T09:10:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "event_ref": "e2"
+      },
+      {
+        "booking_id": "CC3",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 30000,
+        "currency": "EUR",
+        "booked_at": "2026-11-02T09:20:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "event_ref": "e3"
+      },
+      {
+        "booking_id": "CC4",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 40000,
+        "currency": "EUR",
+        "booked_at": "2026-11-02T09:30:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "event_ref": "e4"
+      }
+    ]
+  }
+}

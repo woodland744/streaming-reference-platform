@@ -23,7 +23,7 @@ NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
 	evidence-header ci ci-steps lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario \
-	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence analytics-oracle analytics-oracle-steps \
+	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps analytics-oracle analytics-oracle-steps \
 	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
@@ -148,6 +148,25 @@ scenarios-m3-steps:
 	$(MAKE) scenario-steps SCENARIO=jobmanager-restart
 	$(MAKE) scenario-steps SCENARIO=db-outage
 	$(MAKE) scenario-steps SCENARIO=replay
+
+# Any pytest selection in a run project of its own: make pytest ARGS="tests/analytics -k metrics".
+pytest:
+	$(RUN_PROJECT) pytest pytest-steps ARGS="$(ARGS)"
+
+pytest-steps: stop-extras up-core
+	$(EXCLUSIVE) pytest -- $(DEV) python -m pytest $(ARGS)
+
+# M5 (U11, U12): metric SQL against the oracle (results kept), the dashboard AppTests, and the
+# mutation controls in a scratch clone of HEAD, in one run project, then a header.
+m5-evidence:
+	$(RUN_PROJECT) m5 m5-evidence-steps
+
+m5-evidence-steps: stop-extras up-core facts
+	$(EXCLUSIVE) m5-metrics -- $(DEV) env SRP_M5_METRICS_DIR=docs/evidence/raw/m5/metrics-$(STAMP) \
+		python -m pytest -v tests/analytics/test_metrics.py tests/db/test_publication.py tests/dashboard
+	$(EXCLUSIVE) m5-controls -- bash scripts/m5_controls.sh
+	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
+		CHECKS="--check m5-metrics=passed --check m5-dashboard=passed --check m5-controls=passed"
 
 # Both sets in one run project, then an evidence header naming it.
 scenarios-evidence:

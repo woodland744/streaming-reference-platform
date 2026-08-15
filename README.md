@@ -29,6 +29,8 @@ dbt, psql) runs in containers built from `Dockerfile`; image pins are listed in
 | `make scenario SCENARIO=<name>` | Run one scenario through Kafka and Flink into its own database and check it against the oracle and the loader (M2: duplicate, reorder, conflict, tombstone, uncancel, contract-rejections, late) |
 | `make scenarios-m2` / `make scenarios-m3` | All M2 stream scenarios, or the M3 recovery runs, in turn |
 | `make scenarios-evidence` | M2 and M3 together, then an evidence header |
+| `make pytest ARGS="..."` | Any pytest selection in a run project of its own |
+| `make m5-evidence` | Metric SQL against the oracle, the dashboard AppTests and the M5 mutation controls (in a scratch clone), then a header |
 | `make fixtures-doc` | Re-render `docs/fixtures.md` from the fixtures |
 | `make down` | Stop every service and delete this project's volumes |
 
@@ -44,7 +46,9 @@ run in a compose project of their own, `dc-streaming-reference-platform-run-<kin
 (`scripts/run_project.sh`, KTD56). They bring up their own stack and, whatever the outcome, tear
 down only that project, so a run never removes another run's or the interactive stack's
 containers or volumes. Stop the interactive stack (`make down`) before such a run, or the budget
-check refuses it. The Maven cache is an external volume that no teardown removes.
+check refuses it. The Maven cache is an external volume that no teardown removes. An interactive
+stack created before the owner label (KTD56) needs one `make down` (it removes its volumes):
+compose otherwise asks to recreate them, and `make up` stops rather than wait for an answer.
 
 ## Services and addresses
 

@@ -32,8 +32,8 @@ def by_ref(scenario):
 
 
 def test_fixture_set_is_complete():
-    assert len(NAMES) == 19
-    assert len(ANALYTICS) == 9
+    assert len(NAMES) == 20
+    assert len(ANALYTICS) == 10
     for kind in ("dimensions", "fees", "expected"):
         present = sorted(p.stem for p in (REPO / "booking-analytics/fixtures" / kind).glob("*.json"))
         assert present == sorted(ANALYTICS)

@@ -79,7 +79,8 @@ FUNCTIONS = {"ingest.apply_event(bytea,text,text,jsonb,text,integer,bigint)": {"
              "ingest.digests()": {"ingest_writer", "loader", "warehouse_runner", "observer"},
              "ingest.canonical_v1(jsonb,text[])": set(),
              "ingest.stamp_attempt()": set(),
-             "ops.seal_manifest(text,text)": {"warehouse_runner"}}
+             "ops.seal_manifest(text,text)": {"warehouse_runner"},
+             "ops.publish(text,text)": {"warehouse_runner"}}
 
 
 def test_table_grant_matrix_is_exactly_the_plan(db):
@@ -129,7 +130,8 @@ def test_security_definer_paths_hold_no_writable_schema(db):
         definers = {n for (n,) in su.execute(
             "SELECT n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
             "WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')").fetchall()}
-        assert definers == {"ingest.apply_event", "ingest.reject_contract", "ingest.digests", "ops.seal_manifest"}
+        assert definers == {"ingest.apply_event", "ingest.reject_contract", "ingest.digests", "ops.seal_manifest",
+                            "ops.publish"}
         assert definer_path_problems(su) == []
         # control: a login role that can create in a schema on a definer's path is reported
         su.execute("GRANT CREATE ON SCHEMA ingest TO loader")
@@ -137,13 +139,14 @@ def test_security_definer_paths_hold_no_writable_schema(db):
 
 
 def test_login_roles_create_only_where_the_plan_says(db):
-    """warehouse_runner creates its dbt tables in wh and nowhere else; no other login role creates."""
+    """warehouse_runner creates its dbt tables in wh and the published views in published (KTD59), and
+    nowhere else; no other login role creates."""
     with db.connect() as su:
         schemas = [s for (s,) in su.execute(
             "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'")]
         can = {(role, schema) for role in LOGIN_ROLES for schema in schemas
                if su.execute("SELECT has_schema_privilege(%s, %s, 'CREATE')", (role, schema)).fetchone()[0]}
-    assert can == {("warehouse_runner", "wh")}
+    assert can == {("warehouse_runner", "wh"), ("warehouse_runner", "published")}
 
 
 def test_no_login_role_can_create_temporary_objects(db):

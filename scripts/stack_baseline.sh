@@ -81,7 +81,9 @@ case "${1:-}" in
     after=$(mktemp)
     trap 'rm -f "$before" "$after"' EXIT
     snapshot > "$before"
-    docker compose --project-directory "$repo" -f "$repo/compose.yaml" "$@" up -d --wait --wait-timeout 300
+    # stdin from /dev/null: a question from compose (e.g. a volume whose labels changed) fails the
+    # start instead of waiting forever for an answer
+    docker compose --project-directory "$repo" -f "$repo/compose.yaml" "$@" up -d --wait --wait-timeout 300 < /dev/null
     snapshot > "$after"
     updated=$(mktemp)
     while read -r service id started restarts; do

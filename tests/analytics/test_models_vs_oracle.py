@@ -104,7 +104,8 @@ def test_rebuilding_a_run_replaces_its_rows_and_keeps_other_runs(db, tmp_path):
 
 
 @pytest.mark.parametrize("table, change", [
-    ("mart_fee_daily", "ALTER COLUMN net_fee_minor TYPE numeric"),
+    # a table no published view reads: PostgreSQL itself refuses to retype a column a view uses
+    ("fee_rejection", "ALTER COLUMN reason TYPE varchar(64)"),
     ("fct_booking_event", "ADD COLUMN extra integer"),
 ])
 def test_a_changed_column_fails_the_rebuild_and_keeps_the_rows(db, tmp_path, table, change):
