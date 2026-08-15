@@ -28,9 +28,30 @@ def test_the_replay_agrees_with_every_analytics_expectation():
     assert result["problems"] == []
 
 
+def test_the_ingestion_replay_agrees_with_every_scenario():
+    result = check.replay_ingestion()
+    assert len(result["scenarios"]) == 19 and result["problems"] == []
+    analytics = [n for n, r in result["scenarios"].items() if "analytics_assumption" in r]
+    assert len(analytics) == 9
+
+
 def test_each_planted_error_is_reported_at_its_key():
     result = check.planted(exponents())
-    assert len(result["controls"]) == len(check.PLANTED) and result["problems"] == []
+    assert len(result["controls"]) == len(check.PLANTED) + len(check.PLANTED_INGESTION) and result["problems"] == []
+
+
+def test_an_analytics_scenario_with_a_rejection_breaks_the_assumption(tmp_path, monkeypatch):
+    """Item 5's assertion can fail: an analytics scenario that declares a rejection is reported."""
+    import shutil
+    (tmp_path / "scenarios").mkdir()
+    for f in (REPO / "scenarios").glob("*.json"):
+        shutil.copy(f, tmp_path / "scenarios")
+    s = replay.read(tmp_path / "scenarios" / "fee-reversal.json")
+    s["expected"]["rejected"] = [{"ref": "e1", "reason": "invalid_contract"}]
+    (tmp_path / "scenarios" / "fee-reversal.json").write_text(__import__("json").dumps(s), "utf-8")
+    monkeypatch.setattr(check, "COMMITTED", str(tmp_path))
+    problems = check.replay_ingestion()["problems"]
+    assert "fee-reversal: an analytics scenario must accept every emission once" in problems
 
 
 @pytest.mark.parametrize("path", sorted((REPO / "oracle").glob("*.py")), ids=lambda p: p.name)

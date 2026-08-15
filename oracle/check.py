@@ -10,10 +10,13 @@
    installed (only pip's *.dist-info), and /oracle must hold exactly its four mounts.
 2. Regeneration: every authoring helper runs (under the audit hook, the second layer) into a
    scratch directory, and the output must equal the committed fixtures byte for byte.
-3. Reference replay: oracle/replay.py derives every analytics expectation from the inputs; it
-   must agree with the hand-written expectation on every key of every phase.
-4. Planted errors: the replay must report exactly the keys of errors planted in copies of the
-   expectations, so step 3 can fail.
+3. Reference replay: oracle/replay.py derives every analytics expectation from the inputs (every
+   key of every phase), and every scenario's ingestion expectation (accepted, rejected with
+   reason and collision, retries, final bookings); both must agree with the hand-written ones.
+   For each analytics scenario it also asserts the analytics replay's assumption: nothing is
+   rejected and nothing is retried.
+4. Planted errors: the replay must report exactly the key of each error planted in a copy of an
+   expectation, analytics and ingestion alike, so step 3 can fail.
 Prints one JSON report and exits 0 only if every step holds.
 """
 
@@ -59,38 +62,47 @@ def image_manifest():
     return {os.fsdecode(path): digest.decode() for digest, path in rows}
 
 
+# Every file /oracle may hold, by place and kind: the two oracle scripts, the authoring helpers
+# and their README, the audit hook, and JSON in the committed generated trees plus currencies.json.
+ORACLE_SCRIPTS = {"bin/check.py", "bin/replay.py", "audit/authoring_audit.py"}
+
+
+def stdlib_only(data, path):
+    try:
+        tree = ast.parse(data, filename=path)
+    except SyntaxError:
+        return "unparsable Python"
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    return f"imports {sorted(imported - STDLIB)}" if imported - STDLIB else None
+
+
 def oracle_file_problem(path):
-    """None if a file under /oracle is allowed by its content, else why not."""
+    """None if a file under /oracle is one of the expected files by place and content, else why not."""
     rel = os.path.relpath(path, ROOT)
     with open(path, "rb") as f:
         data = f.read()
-    if path.endswith(".py"):
-        try:
-            tree = ast.parse(data, filename=path)
-        except SyntaxError:
-            return "unparsable Python"
-        imported = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imported |= {a.name.split(".")[0] for a in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported.add(node.module.split(".")[0])
-        if imported - STDLIB:
-            return f"imports {sorted(imported - STDLIB)}"
-    elif path.endswith(".json"):
+    helper = rel.startswith("authoring/author_") and rel.endswith(".py") and rel.count("/") == 1
+    if rel in ORACLE_SCRIPTS or helper:
+        return stdlib_only(data, path)
+    if rel == "authoring/README.md":
+        return None if data.isascii() and b"\0" not in data and len(data) < 65536 else "not the helpers' README"
+    if rel.startswith("committed/"):
+        inner = rel[len("committed/"):]
+        if not (inner == "contracts/currencies.json" or inner.startswith(tuple(g + "/" for g in GENERATED))):
+            return "committed file outside the regenerated directories"
+        if not inner.endswith(".json"):
+            return "committed file that is not JSON"
         try:
             json.loads(data.decode("utf-8"))
         except ValueError:
-            return "not JSON"
-    elif rel != "authoring/README.md":
-        return "neither Python, JSON nor the helpers' README"
-    if rel.startswith("committed/"):
-        inner = rel[len("committed/"):]
-        if inner != "contracts/currencies.json" and not inner.startswith(tuple(g + "/" for g in GENERATED)):
-            return "committed file outside the regenerated directories"
-    elif rel.endswith(".json"):
-        return "JSON outside committed/"
-    return None
+            return "committed file that is not JSON"
+        return None
+    return "not an expected oracle file"
 
 
 def walk():
@@ -177,6 +189,28 @@ def analytics_names():
     return [n for n in names if replay.read(os.path.join(COMMITTED, "scenarios", f"{n}.json"))["analytics"]]
 
 
+def scenario_names():
+    return sorted(f[:-5] for f in os.listdir(os.path.join(COMMITTED, "scenarios")) if f.endswith(".json"))
+
+
+def replay_ingestion():
+    report, problems = {}, []
+    for name in scenario_names():
+        scenario = replay.read(os.path.join(COMMITTED, "scenarios", f"{name}.json"))
+        found = replay.ingestion_differences(scenario)
+        report[name] = {"emissions": len(scenario["emissions"]), "differences": found}
+        problems += [f"{name} ingestion: {k}" for k in found]
+        if scenario["analytics"]:
+            # the analytics replay takes every emission as accepted, once
+            expected = scenario["expected"]
+            report[name]["analytics_assumption"] = {"rejected": len(expected["rejected"]),
+                                                    "retries": len(expected["retries"])}
+            if expected["rejected"] or expected["retries"] \
+                    or len(expected["accepted"]) != len(scenario["emissions"]):
+                problems.append(f"{name}: an analytics scenario must accept every emission once")
+    return {"scenarios": report, "problems": problems}
+
+
 def replay_all(exponents):
     report, problems = {}, []
     for name in analytics_names():
@@ -199,8 +233,26 @@ PLANTED = [
 ]
 
 
+# (scenario, ingestion key, how the copy is changed)
+PLANTED_INGESTION = [
+    ("conflict", "rejected", lambda rows: rows[1].update(reason="revision_duplicate")),
+    ("tombstone", "bookings", lambda rows: rows[0].update(status="confirmed")),
+    ("contract-rejections", "retries", lambda rows: rows[0].update(of="ok")),
+    ("uncancel", "accepted", lambda rows: rows.pop()),
+    ("late", "rejected", lambda rows: rows[0].update(collides_with="e4")),
+]
+
+
 def planted(exponents):
     results, problems = [], []
+    for name, key, change in PLANTED_INGESTION:
+        scenario = replay.read(os.path.join(COMMITTED, "scenarios", f"{name}.json"))
+        copy = json.loads(json.dumps(scenario))
+        change(copy["expected"][key])
+        found = replay.ingestion_differences(copy)
+        results.append({"scenario": name, "planted_in": f"ingestion {key}", "reported": found})
+        if found != [key]:
+            problems.append(f"planted ingestion error in {name} {key} reported as {found}")
     for name, index, key, change in PLANTED:
         scenario, dims, fees, expected = scenario_inputs(name)
         copy = json.loads(json.dumps(expected))
@@ -217,7 +269,7 @@ def main():
     currencies = replay.read(os.path.join(COMMITTED, "contracts", "currencies.json"))["currencies"]
     exponents = {code: c["exponent"] for code, c in currencies.items()}
     report = {"walk": walk(), "regeneration": regenerate(), "replay": replay_all(exponents),
-              "planted_errors": planted(exponents)}
+              "ingestion_replay": replay_ingestion(), "planted_errors": planted(exponents)}
     report["status"] = "passed" if not any(part["problems"] for part in report.values()) else "failed"
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["status"] == "passed" else 1

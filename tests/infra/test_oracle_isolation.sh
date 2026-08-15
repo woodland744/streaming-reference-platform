@@ -18,11 +18,12 @@ scratch=$(mktemp -d "$repo/docs/evidence/raw/oracle-selftest.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
 oracle() {  # oracle NAME EXTRA_RUN_ARGS...: sets status and report (the JSON on stdout)
-  local name=$1
+  local name=$1 files=(-f compose.yaml)
   shift
+  [ -z "${OVERRIDE:-}" ] || files+=(-f "$OVERRIDE")
   set +e
   bash scripts/run_exclusive.sh --starts oracle "oracle-selftest-$name" -- \
-    docker compose run --rm --no-deps "$@" oracle > "$scratch/$name.out" 2>&1
+    docker compose "${files[@]}" run --rm --no-deps "$@" oracle > "$scratch/$name.out" 2>&1
   status=$?
   set -e
   report=$(ls -t docs/evidence/raw/oracle-selftest-"$name"-*.log | head -n 1)
@@ -34,7 +35,7 @@ print("\n".join(json.loads(t[t.index("{"):t.rindex("}") + 1])[sys.argv[1]]["prob
 }
 
 oracle composed
-if [ "$status" -eq 0 ] && [ -z "$(field walk)$(field regeneration)$(field replay)$(field planted_errors)" ]; then
+if [ "$status" -eq 0 ] && [ -z "$(field walk)$(field regeneration)$(field replay)$(field ingestion_replay)$(field planted_errors)" ]; then
   pass "the oracle check passes as composed"
 else fail "the oracle check failed as composed (exit $status): $(cat "$scratch/composed.out")"; fi
 
@@ -48,10 +49,26 @@ else fail "a mounted producer/ was not caught by the walk (exit $status): $probl
 # Renamed mounts: a name check alone would miss these; the content walk must not.
 oracle renamed-inside -v "$repo/producer:/oracle/committed/fixtures-extra:ro"
 problems=$(field walk)
-if [ "$status" -ne 0 ] && [[ "$problems" == *"/oracle/committed/fixtures-extra/canonical.py: imports"* ]] \
+if [ "$status" -ne 0 ] && [[ "$problems" == *"/oracle/committed/fixtures-extra/canonical.py: committed file outside the regenerated directories"* ]] \
    && [ -z "$(field regeneration)$(field replay)" ]; then
   pass "producer/ mounted under an innocent name in /oracle fails the content walk"
 else fail "a renamed producer/ mount was not caught (exit $status): $problems"; fi
+
+# rev-dc's case: inside a committed generated tree, where a name check sees only "lib". A bind
+# cannot nest inside the read-only scenarios mount, so the scenarios tree is replaced by a copy
+# that also holds producer/'s files under lib/.
+mkdir -p "$scratch/scenarios-with-lib/lib"
+cp scenarios/*.json "$scratch/scenarios-with-lib/"
+cp -r scenarios/config "$scratch/scenarios-with-lib/"
+cp producer/*.py "$scratch/scenarios-with-lib/lib/"
+# A compose override replaces the mount with the same target (a -v cannot).
+printf 'services:\n  oracle:\n    volumes:\n      - type: bind\n        source: %s\n        target: /oracle/committed/scenarios\n        read_only: true\n' \
+  "$scratch/scenarios-with-lib" > "$scratch/override.yaml"
+OVERRIDE="$scratch/override.yaml" oracle renamed-in-tree
+problems=$(field walk)
+if [ "$status" -ne 0 ] && [[ "$problems" == *"/oracle/committed/scenarios/lib/canonical.py: committed file that is not JSON"* ]]; then
+  pass "producer/ mounted at /oracle/committed/scenarios/lib fails the content walk"
+else fail "producer/ at committed/scenarios/lib was not caught by the walk (exit $status): $problems"; fi
 
 oracle renamed-outside -v "$repo/database:/usr/local/share/misc-data:ro"
 problems=$(field walk)

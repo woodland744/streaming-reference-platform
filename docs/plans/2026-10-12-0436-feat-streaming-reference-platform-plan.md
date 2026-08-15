@@ -402,7 +402,8 @@ All KTDs were decided by team lead (autonomous).
     - Each run draws a random 128-bit owner token, exported as `SRP_RUN_OWNER`.
     - Every container, network and volume carries it as the label `jobs.run`. Image build labels do not, so images are not rebuilt per run.
     - `down PROJECT TOKEN` removes a project only if every resource in it carries that token; otherwise it refuses with exit 3 and touches nothing.
-    - The teardown runs from an EXIT, INT and TERM trap set as soon as the name and token exist.
+    - The teardown runs from an EXIT, INT and TERM trap set as soon as the name and token exist, and re-raises INT and TERM after tearing down.
+    - **Marker file (rev-dc review):** the run writes its token and PID to `docs/evidence/raw/.run-owner/<project>`. `down` needs that file and its token, so a run-pattern project without a marker is refused before any docker call. From outside the run, `down` also refuses while the owning PID is alive. The marker is removed with the project.
   - **Targets:** `make ci`, `analytics-oracle`, `scenario`, `scenarios-m2`, `scenarios-m3` and `scenarios-evidence` go through it. The real recipes are the `*-steps` targets.
   - **Project-aware scripts:**
     - `run_exclusive.sh` stays the preflight, and sees services as running only in the run's own project. A run beside the interactive stack is therefore refused on budget.
@@ -417,21 +418,31 @@ All KTDs were decided by team lead (autonomous).
     - With a docker shim, the refusals make no docker call, and a run whose `make` fails still tears down exactly its own project, once.
     - A second token cannot tear B down, and B is unchanged afterwards.
     - With the shim, bad tokens are refused, and a run interrupted by SIGINT to its process group still tears down its project from the trap.
+    - B is refused while its owner's PID is alive.
+    - A foreign run-pattern project with no marker is refused with no docker call.
+    - Live: a run is killed with SIGTERM to its group after its make has started postgres. It exits 143, and nothing of its project is left: no container, volume, network or marker.
 - KTD57. **The oracle runs where the implementation is not present.** Decided by team lead (cross-track rule), implemented after the M4 review.
   - **Image:** the `oracle` compose service uses image target `oracle`: the same digest-pinned `python:3.12-slim` base with no third-party package (`pip` only).
   - **Mounts:** read-only, and only these: `oracle/`, `scripts/authoring/`, the audit hook, `scenarios/`, `booking-analytics/fixtures/`, `contracts/vectors/` and `contracts/currencies.json`. There is no repo mount, and nothing of `producer/`, `loader/`, `database/`, `flink/` or the dbt models.
   - **`oracle/check.py` (run by `make oracle-check`, part of `make ci`):**
     1. walks the whole filesystem (except /proc, /sys, /dev) **by content** (CLAUDE.md refinement: a mount can be renamed):
        - Every file outside /oracle must match the image's own manifest (path and SHA-256), which the image build writes to `/opt/oracle-image.sha256`. The exceptions are Docker's runtime files (hosts, hostname, resolv.conf, docker-init, .dockerenv). The 14 root-only image files cannot be hashed and are checked by path.
-       - Every file under /oracle must be Python that imports only the standard library, JSON, or the helpers' README. Committed files must lie in the regenerated directories or be `currencies.json`.
+       - Under /oracle every file must be an expected one, by place and content (rev-dc review). Anything else is rejected, including any `.java`, `.sql` or other `.py`. The expected files are:
+         - `bin/check.py`, `bin/replay.py` and `audit/authoring_audit.py`, standard library only;
+         - `authoring/author_*.py`, standard library only, and the helpers' README;
+         - JSON files in the committed generated trees, plus `committed/contracts/currencies.json`.
        - Second layer: no directory may be named producer, loader, database, flink, dbt, warehouse-runner or workspace, no third-party package may be installed, and /oracle must hold exactly its four mounts.
     2. runs every authoring helper under the audit hook (kept as the second layer) into a scratch directory, and requires the output to equal the committed fixtures byte for byte (49 files);
-    3. replays every analytics expectation with `oracle/replay.py`, an independent standard-library derivation of the rules from the scenario inputs, which shares no code with the dbt models, the loader or the helpers;
-    4. plants six errors in copies of the expectations, and requires the replay to report exactly each one's key.
-  - **Replay scope:** every expected key of every phase of the 9 analytics scenarios, including publication and metric values. The metric filters are read from the expectation as queries. The ingestion expectations of the stream-only scenarios are not replayed; they stay checked by the contract and loader tests against both implementations.
+    3. replays every analytics expectation with `oracle/replay.py`, an independent standard-library derivation of the rules from the scenario inputs, which shares no code with the dbt models, the loader or the helpers.
+       - **Ingestion too (team lead decision after the rev-dc review, no exemption):** every one of the 19 scenarios' ingestion expectations is replayed: accepted, rejected with reason and collision, retries, and final bookings. That covers the contract (strict JSON, schema_version, fields, patterns, calendar, status by type), byte-identical retries, event_id conflicts, revision duplicates and conflicts, and restore after delete.
+       - For each analytics scenario the check also asserts the analytics replay's assumption: nothing rejected, nothing retried, every emission accepted once.
+    4. plants errors in copies of the expectations, and requires the replay to report exactly each one's key: six analytics errors and five ingestion errors (a rejection reason, a final booking, a retry's origin, a missing accepted emission, a collision).
+  - **Replay scope:** every expected key of every phase of the 9 analytics scenarios, including publication and metric values; the metric filters are read from the expectation as queries. Also the ingestion expectations of all 19 scenarios. Late classification is stream timing and is not replayed.
+  - **Residual risk (rev-dc review):** the same author wrote the rules on both sides: the hand-typed expectations, and `replay.py`'s derivation of them from the plan and the requirement. The replay catches slips and inconsistencies between the two. It cannot catch a rule that author misread the same way in both. Only review against the requirement text covers that.
   - **Controls:** `tests/infra/test_oracle_isolation.sh` (in `make test-host`) shows that:
     - mounting `producer/` into the container fails the walk and only the walk;
     - `producer/` mounted under an innocent name in /oracle fails the content rule;
+    - `producer/` mounted at `/oracle/committed/scenarios/lib`, inside a generated tree, fails the walk ("committed file that is not JSON");
     - `database/` mounted under an innocent name outside /oracle fails the image manifest;
     - a one-byte change to a committed fixture fails the regeneration at exactly that file.
   - **Pinned mounts:** a `check_compose` rule (`oracle_mounts`) pins the oracle's mounts exactly, read-only included, with a rendered negative control (`tests/infra/negative/oracle_mounts.yaml`: `producer/` under an innocent name). `tests/python/test_reference_replay.py` runs the replay and the planted errors in `dev` as well, and checks that `oracle/` imports only the standard library. `tests/infra/test_check_compose.py` pins the oracle's mounts and its image stage.

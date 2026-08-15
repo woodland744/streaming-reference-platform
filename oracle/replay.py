@@ -237,3 +237,151 @@ def differences(expected, replayed):
     if len(expected["phases"]) != len(replayed):
         out.append((None, "phases"))
     return out
+
+
+# ------------------------------------------------------------------ ingestion (every scenario)
+# A second derivation of every scenario's ingestion expectation: which emissions are accepted,
+# which are rejected and why (and with which earlier emission they collide), which are retries,
+# and the final booking rows. Rules (plan R1-R5, KTD3-KTD5, contracts/booking-envelope/v1):
+# - contract: the payload must be strict JSON (integers only, within +-(2^53-1), no duplicate
+#   keys); schema_version missing or not an integer is invalid_contract, another integer is
+#   unknown_schema_version; then every field of the v1 envelope (no others), ids and
+#   timestamps by their patterns and the calendar; then status must match event_type;
+# - a payload byte-identical to an earlier one is a retry of the first emission that carried it;
+# - an event_id already accepted with other content is event_id_conflict;
+# - a (booking, version) already accepted under another event_id is revision_duplicate when the
+#   envelope without event_id and emitted_at is the same, else revision_conflict;
+# - a greater version after a deletion is restore_after_delete (with the deletion);
+# - anything else is accepted; it becomes the booking's row only if its version is the highest.
+# Late classification is stream timing and is not replayed.
+
+import re  # noqa: E402
+from datetime import datetime  # noqa: E402
+
+LIMIT = 2 ** 53 - 1
+FIELDS = ("event_id", "event_type", "booking_id", "booking_version", "event_time", "emitted_at", "schema_version",
+          "booked_at", "customer_id", "property_id", "status", "amount_minor", "currency")
+STATUS_BY_TYPE = {"booking_created": "confirmed", "booking_updated": "confirmed",
+                  "booking_cancelled": "cancelled", "booking_deleted": "deleted"}
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z")
+ROW = ("booking_id", "booking_version", "status", "amount_minor", "currency", "booked_at", "customer_id", "property_id")
+
+
+class Invalid(ValueError):
+    pass
+
+
+def strict(raw):
+    def pairs(items):
+        if len({k for k, _ in items}) != len(items):
+            raise Invalid("duplicate key")
+        return dict(items)
+
+    def no_float(text):
+        raise Invalid("not an integer")
+
+    try:
+        value = json.loads(raw, object_pairs_hook=pairs, parse_float=no_float, parse_constant=no_float)
+    except (ValueError, RecursionError):
+        raise Invalid("not JSON") from None
+
+    def walk(v):
+        if isinstance(v, bool) or v is None:
+            return
+        if isinstance(v, int) and not -LIMIT <= v <= LIMIT:
+            raise Invalid("integer out of range")
+        for child in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()):
+            walk(child)
+    walk(value)
+    return value
+
+
+def contract_reason(event):
+    """None for a valid v1 envelope, else the contract's rejection reason."""
+    if not isinstance(event, dict):
+        return "invalid_contract"
+    version = event.get("schema_version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        return "invalid_contract"
+    if version != 1:
+        return "unknown_schema_version"
+    if set(event) != set(FIELDS):
+        return "invalid_contract"
+    for key in ("event_id", "booking_id", "customer_id", "property_id"):
+        if not isinstance(event[key], str) or not ID.fullmatch(event[key]):
+            return "invalid_contract"
+    for key in ("event_time", "emitted_at", "booked_at"):
+        if not isinstance(event[key], str) or not TIMESTAMP.fullmatch(event[key]):
+            return "invalid_contract"
+        try:
+            datetime.strptime(event[key], "%Y-%m-%dT%H:%M:%S.%fZ")
+        except ValueError:
+            return "invalid_contract"
+    for key, low in (("booking_version", 1), ("amount_minor", 0)):
+        value = event[key]
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= LIMIT:
+            return "invalid_contract"
+    if event["event_type"] not in STATUS_BY_TYPE or event["status"] not in ("confirmed", "cancelled", "deleted") \
+            or event["currency"] not in ("EUR", "JPY", "USD"):
+        return "invalid_contract"
+    if STATUS_BY_TYPE[event["event_type"]] != event["status"]:
+        return "status_type_mismatch"
+    return None
+
+
+def canonical_key(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def ingest(scenario):
+    """{"accepted", "retries", "rejected", "bookings"} for one scenario, in emission order."""
+    seen_payloads, ledger, revisions, current = {}, {}, {}, {}
+    accepted, retries, rejected = [], [], []
+    for emission in scenario["emissions"]:
+        ref = emission["ref"]
+        payload = emission["raw"] if "raw" in emission else canonical_key(emission["event"])
+        if payload in seen_payloads:
+            retries.append({"ref": ref, "of": seen_payloads[payload]})
+            continue
+        seen_payloads[payload] = ref
+        try:
+            event = strict(payload) if "raw" in emission else emission["event"]
+        except Invalid:
+            rejected.append({"ref": ref, "reason": "invalid_contract"})
+            continue
+        reason = contract_reason(event)
+        if reason:
+            rejected.append({"ref": ref, "reason": reason})
+            continue
+        if event["event_id"] in ledger:
+            rejected.append({"ref": ref, "reason": "event_id_conflict", "collides_with": ledger[event["event_id"]][0]})
+            continue
+        slot = (event["booking_id"], event["booking_version"])
+        if slot in revisions:
+            other_ref, other = revisions[slot]
+            same = canonical_key({k: v for k, v in other.items() if k not in ("event_id", "emitted_at")}) == \
+                canonical_key({k: v for k, v in event.items() if k not in ("event_id", "emitted_at")})
+            rejected.append({"ref": ref, "reason": "revision_duplicate" if same else "revision_conflict",
+                             "collides_with": other_ref})
+            continue
+        state = current.get(event["booking_id"])
+        if state and state[1]["status"] == "deleted" and event["booking_version"] > state[1]["booking_version"]:
+            rejected.append({"ref": ref, "reason": "restore_after_delete", "collides_with": state[0]})
+            continue
+        ledger[event["event_id"]] = (ref, event)
+        revisions[slot] = (ref, event)
+        accepted.append(ref)
+        if state is None or event["booking_version"] > state[1]["booking_version"]:
+            current[event["booking_id"]] = (ref, event)
+    bookings = [{**{k: e[k] for k in ROW}, "event_ref": ref} for ref, e in current.values()]
+    return {"accepted": accepted, "retries": retries, "rejected": rejected, "bookings": bookings}
+
+
+INGESTION_KEYS = ("accepted", "retries", "rejected", "bookings")
+
+
+def ingestion_differences(scenario):
+    """The ingestion keys where the scenario's hand-written expectation and the replay differ."""
+    got = ingest(scenario)
+    return [key for key in INGESTION_KEYS if bag(scenario["expected"][key]) != bag(got[key])]
