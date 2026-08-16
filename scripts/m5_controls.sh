@@ -57,10 +57,10 @@ PY
 }
 
 control pointer-per-query booking-analytics/dashboard/views.py \
-  '    rows = metrics.run_sql(conn, name, run_id, f)
+  '    rows = metrics.run_sql(conn, name, run_id, f, **extra)
     QUERY_LOG.append((run_id, name))' \
   '    run_id = metrics.published_run(conn)["run_id"]
-    rows = metrics.run_sql(conn, name, run_id, f)
+    rows = metrics.run_sql(conn, name, run_id, f, **extra)
     QUERY_LOG.append((run_id, name))' \
   tests/dashboard/test_app.py::test_a_publication_during_a_script_run_does_not_change_its_run \
   'assert len(views.QUERY_LOG) == 7 and {r for r, _ in views.QUERY_LOG} == {first}'
