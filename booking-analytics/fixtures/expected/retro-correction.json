@@ -1,5 +1,6 @@
 {
   "scenario": "retro-correction",
+  "mode": "fixture",
   "phases": [
     {
       "phase": 1,

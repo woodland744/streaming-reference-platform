@@ -75,6 +75,7 @@ test-host: stop-extras up-core
 	$(EXCLUSIVE) test-host -- bash tests/infra/test_run_exclusive.sh
 	bash tests/infra/test_errexit.sh
 	bash tests/infra/test_stack_baseline.sh
+	bash tests/infra/test_scratch.sh
 	bash tests/infra/test_run_project.sh
 	bash tests/infra/test_oracle_isolation.sh
 	bash tests/infra/test_runtime_secrets.sh

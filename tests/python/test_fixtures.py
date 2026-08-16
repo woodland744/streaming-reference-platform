@@ -32,8 +32,8 @@ def by_ref(scenario):
 
 
 def test_fixture_set_is_complete():
-    assert len(NAMES) == 20
-    assert len(ANALYTICS) == 10
+    assert len(NAMES) == 21
+    assert len(ANALYTICS) == 11
     for kind in ("dimensions", "fees", "expected"):
         present = sorted(p.stem for p in (REPO / "booking-analytics/fixtures" / kind).glob("*.json"))
         assert present == sorted(ANALYTICS)
@@ -135,6 +135,7 @@ def test_config_overrides_name_known_settings():
 def test_analytics_expectations_reference_known_inputs(name):
     s = scenarios.load(name)
     dims, fees, expected = (scenarios.load_analytics(name, kind) for kind in ("dimensions", "fees", "expected"))
+    assert expected["mode"] in ("fixture", "live")
     phases = [p["phase"] for p in expected["phases"]]
     assert phases == list(range(1, len(phases) + 1))
     input_phases = {e.get("phase", 1) for e in s["emissions"]} | {d["phase"] for d in dims["revisions"]} \
@@ -168,7 +169,7 @@ def test_analytics_expectations_reference_known_inputs(name):
             assert fee_entries[r["entry_index"]]["fee_entry_id"] == r["fee_entry_id"]
         for r in p["fee_retries"]:
             assert fee_entries[r["entry_index"]]["fee_entry_id"] == r["fee_entry_id"]
-        if p["unresolved"]:
+        if p["unresolved"] and expected["mode"] == "fixture":
             assert p["publication"] == "blocked_unresolved"
         for row in p["mart_booking_daily"] + p["mart_fee_daily"]:
             assert row["currency"] in CURRENCIES

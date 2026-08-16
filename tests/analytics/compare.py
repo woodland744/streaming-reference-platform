@@ -69,10 +69,12 @@ def pointer(conn):
     return conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
 
 
-def publish_clean(conn, run_id):
-    """The M5 stand-in for U13's validation (KTD59): publish run_id over the current pointer when
-    its build left no unresolved key, as fixture mode requires (R18). Returns whether it published."""
-    if conn.execute("SELECT count(*) FROM wh.unresolved_keys WHERE run_id = %s", (run_id,)).fetchone()[0]:
+def publish_clean(conn, run_id, mode="fixture"):
+    """The M5 stand-in for U13's validation (KTD59): publish run_id over the current pointer, in
+    fixture mode only when its build left no unresolved key (R18); live mode publishes with the
+    unknown member and the unresolved keys visible. Returns whether it published."""
+    if mode == "fixture" and conn.execute("SELECT count(*) FROM wh.unresolved_keys WHERE run_id = %s",
+                                          (run_id,)).fetchone()[0]:
         return False
     return conn.execute("SELECT ops.publish(%s, %s)", (run_id, pointer(conn))).fetchone()[0]
 

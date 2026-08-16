@@ -1,0 +1,27 @@
+{
+  "scenario": "unknown-member-live",
+  "entries": [
+    {
+      "fee_entry_id": "un-F1",
+      "booking_id": "UN1",
+      "property_id": "P1",
+      "entry_type": "earned",
+      "fee_minor": 100,
+      "currency": "EUR",
+      "effective_at": "2026-12-01T09:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "un-F2",
+      "booking_id": "UN2",
+      "property_id": "P9",
+      "entry_type": "earned",
+      "fee_minor": 200,
+      "currency": "EUR",
+      "effective_at": "2026-12-01T11:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    }
+  ]
+}

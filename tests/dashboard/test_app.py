@@ -34,10 +34,11 @@ def dashboard(db, monkeypatch):
 
 def publish_all(db, name, tmp_path):
     """Build every phase of a scenario, publishing as fixture mode allows; returns the pointer."""
-    for expected in scenarios.load_analytics(name, "expected")["phases"]:
+    oracle = scenarios.load_analytics(name, "expected")
+    for expected in oracle["phases"]:
         run_id = build_phase(db, name, expected["phase"], tmp_path)
         with db.connect("warehouse_runner") as wh:
-            compare.publish_clean(wh, run_id)
+            compare.publish_clean(wh, run_id, oracle["mode"])
     with db.connect("warehouse_runner") as wh:
         return compare.pointer(wh)
 
@@ -138,3 +139,44 @@ def test_a_publication_during_a_script_run_does_not_change_its_run(dashboard, tm
     views.QUERY_LOG.clear()
     later = app()                                            # control: the next script run reads the move
     assert "moved" in later.caption[0].value and {r for r, _ in views.QUERY_LOG} == {"moved"}
+
+
+def test_the_unknown_member_is_labelled_and_selectable(dashboard, tmp_path):
+    """Live mode publishes with the unknown region: it is offered as "Unknown", selecting it shows
+    exactly the unknown bookings, labelled "Unknown" in the table."""
+    run_id = publish_all(dashboard, "unknown-member-live", tmp_path)
+    at = app()
+    regions = at.multiselect(key="regions")
+    assert "Unknown" in regions.options and "unknown" not in regions.options and "north" in regions.options
+    at = app(metrics.Filter(date(2026, 12, 1), date(2026, 12, 2), "EUR", ("unknown",)))
+    rows = at.dataframe[0].value
+    assert sorted(rows["booking_id"]) == ["UN2", "UN3"] and set(rows["property_region"]) == {"Unknown"}
+    assert cards(at)["Bookings"] == "2" and run_id == "unknown-member-live-p1"
+
+
+def test_the_detail_table_is_capped_and_says_so(dashboard, tmp_path, monkeypatch):
+    publish_all(dashboard, "unknown-member-live", tmp_path)
+    monkeypatch.setattr(metrics, "DETAIL_LIMIT", 4)
+    at = app(metrics.Filter(date(2026, 12, 1), date(2026, 12, 2), "EUR"))
+    assert len(at.dataframe[0].value) == 4
+    assert any(c.value == "Showing 4 of 6 bookings" for c in at.caption)
+    monkeypatch.setattr(metrics, "DETAIL_LIMIT", 5000)   # control: under the cap, everything shows
+    at = app(metrics.Filter(date(2026, 12, 1), date(2026, 12, 2), "EUR"))
+    assert len(at.dataframe[0].value) == 6 and any(c.value == "Showing 6 of 6 bookings" for c in at.caption)
+
+
+def test_the_dashboard_reconnects_after_its_connection_is_dropped(dashboard, tmp_path):
+    """The server drops every dashboard_reader connection, as a PostgreSQL restart does to its
+    clients (the test runs in dev, which cannot restart the postgres container); the next script
+    run must reconnect and render, not fail on the dead cached connection."""
+    publish_all(dashboard, "fee-reversal", tmp_path)
+    before = app(metrics.Filter(date(2026, 2, 1), date(2026, 2, 6), "EUR"))
+    assert cards(before)["Bookings"] == "1"
+    with dashboard.connect() as su:
+        dropped = su.execute("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity "
+                             "WHERE usename = 'dashboard_reader' AND datname = current_database()").fetchone()[0]
+    assert dropped >= 1
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.run()
+    assert not at.exception, at.exception
+    assert at.caption and "fee-reversal-p1" in at.caption[0].value

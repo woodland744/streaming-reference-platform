@@ -29,7 +29,7 @@ def target():
 
 
 @st.cache_resource(show_spinner=False)
-def _connection(host, dbname):
+def _connection(host, dbname):  # one per target; connection() replaces it when it has died
     password = os.environ.get("SRP_DASHBOARD_READER_PASSWORD")
     if not password:
         raise RuntimeError("SRP_DASHBOARD_READER_PASSWORD is not set")
@@ -37,15 +37,25 @@ def _connection(host, dbname):
 
 
 def connection():
-    return _connection(*target())
+    """The cached connection, checked before use: a connection the server has dropped (a restart,
+    a terminated backend) is replaced instead of failing every later script run."""
+    conn = _connection(*target())
+    try:
+        if conn.closed or conn.broken:
+            raise psycopg.OperationalError("connection is closed")
+        conn.execute("SELECT 1")
+    except psycopg.OperationalError:
+        _connection.clear()
+        conn = _connection(*target())
+    return conn
 
 
 def start_script_run():
     _queries_this_run["n"] = 0
 
 
-def _logged_sql(conn, name, run_id, f):
-    rows = metrics.run_sql(conn, name, run_id, f)
+def _logged_sql(conn, name, run_id, f, **extra):
+    rows = metrics.run_sql(conn, name, run_id, f, **extra)
     QUERY_LOG.append((run_id, name))
     _queries_this_run["n"] += 1
     if _queries_this_run["n"] == 1 and AFTER_FIRST_QUERY is not None:
@@ -88,11 +98,12 @@ def _cards(target_key, run_id, f, exponents):
     return metrics.metrics(connection(), run_id, f, dict(exponents), sql=_logged_sql)
 
 
+# Entries are bounded in number here and in size by the detail row limit (KTD60).
 @st.cache_data(show_spinner=False, max_entries=16)
-def _series(target_key, run_id, f):
+def _series(target_key, run_id, f, row_limit):
     conn = connection()
     return (metrics.trend_booking(conn, run_id, f, sql=_logged_sql), metrics.trend_fee(conn, run_id, f, sql=_logged_sql),
-            metrics.detail(conn, run_id, f, sql=_logged_sql))
+            metrics.detail(conn, run_id, f, sql=_logged_sql, row_limit=row_limit))
 
 
 def cards(run_id, f, exponents):
@@ -100,4 +111,4 @@ def cards(run_id, f, exponents):
 
 
 def series(run_id, f):
-    return _series(target(), run_id, f)
+    return _series(target(), run_id, f, metrics.DETAIL_LIMIT)

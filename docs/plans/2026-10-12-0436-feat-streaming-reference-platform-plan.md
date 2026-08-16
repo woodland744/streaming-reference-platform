@@ -465,6 +465,10 @@ All KTDs were decided by team lead (autonomous).
     - The live test also scans the JobManager, the TaskManager and a flink-client container (M4 acceptance). Their images have no Python, so `tests/infra/secret_scan_tar.py`, run in the oracle service, reads `docker export` of each container plus its bind mounts and volumes, and opens every jar and every jar inside a jar.
     - JobManager and TaskManager hold no secret (4786 files and 276042 jar entries scanned).
     - flink-client holds only ingest_writer's own default, found among other places at `booking-job.jar!dc/srp/job/JobConfig.class`, which shows the scan reaches jar entries.
+    - **M5 review fixes:** the archive scan recurses to 4 nested archives. An unreadable archive or entry, or deeper nesting, is an error that fails the scan, never a skip, and each Flink container must scan with zero errors. Committed controls, on archives built in the oracle image around a secret passed on stdin:
+      - a secret two archives deep is found at `outer.jar!lib/inner.jar!secret.txt`;
+      - a corrupt archive fails the scan;
+      - six levels of nesting fail the scan.
   - **Policy, rendered:** `check_compose` rules fail any other case, each with a rendered negative control and further checker tests:
     - `repo_mount`: the repo root, or a parent of it, mounted outside dev;
     - `secret_mount`: `compose.yaml`, `Makefile`, `.env` or `database/` mounted outside dev;
@@ -485,6 +489,11 @@ All KTDs were decided by team lead (autonomous).
     - warehouse_runner gets CREATE on `published`; no definer function has it on its path.
     - `generate_schema_name` keeps a model's custom schema name as written.
   - **Who publishes until U13:** the M5 harness (`compare.publish_clean`), which publishes a fixture run over the current pointer when its build passed and it has no unresolved key. Every analytics scenario's `publication` and `published_phase` expectations come out exactly.
+  - **M5 review fixes:**
+    - **No rebuilds:** a published generation is never rebuilt. The `assert_sealed` pre-hook also refuses a run that is in `ops.publication`, so the build fails and no published row changes. Control: removing that check.
+    - **Pointer history:** every pointer move, republications included, is an event in the append-only `ops.publication_event` (run, previous run, time, actor = the calling login role), added by migration 0009 with a re-created `ops.publish`. The history can be rebuilt from the events alone, while `ops.publication` stays the set of runs ever published. A lost compare-and-swap records nothing.
+    - **Concurrency:** the compare-and-swap is tested under concurrency. A holds its publish uncommitted; B, publishing against the same base, waits on A's row lock (seen in `pg_locks` from a third connection outside any transaction). B returns false after A commits; outcomes are one win and one loss. Controls: the pointer read without `FOR UPDATE`, and the compare removed. Both give two wins.
+    - **Warehouse mode:** each analytics expectation names its mode. In `fixture` mode (all earlier scenarios), any unresolved key blocks publication (R18). In `live` mode the run publishes with the unknown member and the unresolved keys visible, as the plan's live mode states. The harness and the reference replay apply the same rule. The scenario `unknown-member-live` is published with unknown regions in its cohort. Its expectations cover regions = all, `["unknown"]` and `["north"]`, and a two-day north rate of 1/4 where the mean of the daily rates is 1/6.
 - KTD60. **Metric SQL and dashboard details.** Decided by implementer (autonomous), M5.
   - **SQL parameters:** each of the seven files in `booking-analytics/sql/metrics/` takes `run_id`, a half-open date range, `currency` and `regions` (NULL = all, `unknown` included).
   - **metrics.py:** `metrics.Filter` holds the inclusive UTC range the dashboard and the oracle state, and passes `date_to` + 1 day to the SQL.
@@ -504,6 +513,13 @@ All KTDs were decided by team lead (autonomous).
     - an empty cohort shown as 0 %.
   - **Scenario:** `cancellation-cohorts` (20th scenario, 10th analytics) was added through the authoring helper, so the ratio-of-sums rule has an oracle where it differs from the mean of ratios: north 1/1 and south 0/3 give 1/4. The reference replay agrees with it.
   - **Not done:** the plan's screenshot (a supplement only) is not taken. The stack has no browser, and AppTest checks every rendered value.
+  - **M5 review fixes:**
+    - **Detail cap:** the detail table shows at most `metrics.DETAIL_LIMIT` (5000) rows, each carrying the full matching count, with the caption "Showing N of M bookings". With entries bounded in number (`max_entries`) and rows per entry capped, the cache is bounded in size.
+    - **Reconnect:** the dashboard checks its cached connection before use (closed, broken, or a failed `SELECT 1`) and replaces it.
+      - The test drops every dashboard_reader backend with `pg_terminate_backend`, which is what a PostgreSQL restart does to clients; the test runs in dev, which cannot restart the postgres container. The next script run must render.
+      - Control: removing the liveness check fails it.
+    - **Unknown label:** the unknown member is offered as "Unknown" in the region filter and in the table. Controls: a metric that drops `unknown`, and `label()` returning the raw value.
+    - **Scratch directories:** `scripts/scratch.sh` creates scratch directories that are marked and flock-ed for the run's lifetime, and reclaims only marked, unlocked leftovers. `tests/infra/test_scratch.sh` covers kept, reclaimed and unmarked directories.
 - KTD33 (renumbered from a duplicate KTD28). **Nested `run_exclusive.sh` calls run under the outer lock.** Decided by implementer (autonomous), M0 review fixes; hardened after the M1 review. The outer call exports `RUN_EXCLUSIVE_HOLDER`. An inner call whose inherited fd 9 is the lock file runs `flock -n 9` on it, which succeeds only because that open file description already holds the lock; with any other fd 9, or none, it opens the lock file and takes the lock normally, so neither the variable nor an fd on the lock file alone can bypass it. That is what lets `make ci` run `check-compose` and `test-py` as exclusive steps of one exclusive run. The dev-running and budget checks still apply to inner calls.
 - KTD34 (renumbered from a duplicate KTD29). **One facts directory per `make` run.** Decided by implementer (autonomous), M0 review fixes. The `facts` target collects only when `$(FACTS)` does not exist yet, so targets in the same run (`make ci`) share one snapshot. `docker_facts.sh` still refuses to overwrite an existing directory.
 

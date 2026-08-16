@@ -24,15 +24,15 @@ def exponents():
 
 def test_the_replay_agrees_with_every_analytics_expectation():
     result = check.replay_all(exponents())
-    assert sorted(result["scenarios"]) == sorted(check.analytics_names()) and len(result["scenarios"]) == 10
+    assert sorted(result["scenarios"]) == sorted(check.analytics_names()) and len(result["scenarios"]) == 11
     assert result["problems"] == []
 
 
 def test_the_ingestion_replay_agrees_with_every_scenario():
     result = check.replay_ingestion()
-    assert len(result["scenarios"]) == 20 and result["problems"] == []
+    assert len(result["scenarios"]) == 21 and result["problems"] == []
     analytics = [n for n, r in result["scenarios"].items() if "analytics_assumption" in r]
-    assert len(analytics) == 10
+    assert len(analytics) == 11
 
 
 def test_each_planted_error_is_reported_at_its_key():

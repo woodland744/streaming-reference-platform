@@ -13,7 +13,10 @@ cd "$repo"
 export UID GID="${GID:-$(id -g)}"
 out="docs/evidence/raw/m5-controls-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$out"
-scratch=$(mktemp -d "$repo/docs/evidence/raw/scratch.XXXXXX")
+# shellcheck source=scripts/scratch.sh
+source "$repo/scripts/scratch.sh"
+scratch_reclaim "$repo/docs/evidence/raw"   # leftovers of controls that died without their trap
+scratch_create "$repo/docs/evidence/raw"     # marked and locked for this run's lifetime
 trap 'rm -rf "$scratch"' EXIT
 git clone --quiet --local "$repo" "$scratch/repo"
 scratch_rel=${scratch#"$repo"/}
@@ -85,6 +88,51 @@ control empty-cohort-zero booking-analytics/dashboard/app.py \
   'c_rate.metric("Cancellation rate", "0.0 %")' \
   tests/dashboard/test_app.py::test_an_empty_cohort_shows_the_empty_state_not_zero_percent \
   'assert cards(at)["Cancellation rate"] == "—" and cards(at)["Bookings"] == "0"'
+
+# M5 review fixes
+control rebuild-published booking-analytics/dbt/macros/run.sql \
+  'if exists (select 1 from ops.publication where run_id = {{ run_id() }}) then' \
+  'if false then' \
+  tests/analytics/test_metrics.py::test_a_published_run_cannot_be_rebuilt \
+  'assert not result.success and "published and cannot be rebuilt" in messages'
+
+control publish-without-row-lock database/migrations/0009_publication_event.sql \
+  'FROM ops.published_pointer AS p WHERE p.singleton FOR UPDATE;' \
+  'FROM ops.published_pointer AS p WHERE p.singleton;' \
+  tests/db/test_publication.py::test_concurrent_publishes_on_one_base_serialise_and_exactly_one_wins \
+  'assert outcomes == {"a": True, "b": False}'
+
+control publish-without-compare database/migrations/0009_publication_event.sql \
+  '  IF v_current IS DISTINCT FROM p_base_run_id THEN
+    RETURN false;
+  END IF;' \
+  '' \
+  tests/db/test_publication.py::test_concurrent_publishes_on_one_base_serialise_and_exactly_one_wins \
+  'assert outcomes == {"a": True, "b": False}'
+
+control metric-drops-unknown booking-analytics/sql/metrics/bookings.sql \
+  'and m.currency = %(currency)s' \
+  "and m.currency = %(currency)s and m.region <> 'unknown'" \
+  "tests/analytics/test_metrics.py::test_every_expected_metric_matches_the_oracle[unknown-member-live]" \
+  'assert got == expected["metrics"]'
+
+control broken-unknown-label booking-analytics/dashboard/app.py \
+  'return "Unknown" if value == UNKNOWN else value' \
+  'return value' \
+  tests/dashboard/test_app.py::test_the_unknown_member_is_labelled_and_selectable \
+  'assert "Unknown" in regions.options and "unknown" not in regions.options and "north" in regions.options'
+
+control no-reconnect booking-analytics/dashboard/views.py \
+  '        conn.execute("SELECT 1")' \
+  '        pass' \
+  tests/dashboard/test_app.py::test_the_dashboard_reconnects_after_its_connection_is_dropped \
+  'assert not at.exception, at.exception'
+
+control uncapped-detail booking-analytics/sql/metrics/detail.sql \
+  'limit %(row_limit)s' \
+  '' \
+  tests/dashboard/test_app.py::test_the_detail_table_is_capped_and_says_so \
+  'assert len(at.dataframe[0].value) == 4'
 
 [ "$failures" -eq 0 ] || { echo "m5_controls: $failures control(s) did not fail as required" >&2; exit 1; }
 echo "m5_controls: passed ($out)"

@@ -1,5 +1,6 @@
 {
   "scenario": "tombstone-fees",
+  "mode": "fixture",
   "phases": [
     {
       "phase": 1,

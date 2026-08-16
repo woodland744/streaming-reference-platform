@@ -1,5 +1,6 @@
 {
   "scenario": "mixed-currency",
+  "mode": "fixture",
   "phases": [
     {
       "phase": 1,

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# scripts/scratch.sh: reclaim removes only marked scratch directories whose lock is free; an
+# unmarked directory and a marked one whose run still holds the lock are kept. Works in a mktemp
+# root of its own.
+set -euo pipefail
+shopt -s inherit_errexit
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(mktemp -d)
+holder=""
+trap '[ -z "$holder" ] || kill "$holder" 2> /dev/null || true; rm -rf "$root"' EXIT
+failures=0
+fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
+pass() { echo "ok: $*"; }
+
+mkdir "$root/scratch.unmarked" "$root/scratch.dead" "$root/scratch.alive" "$root/other"
+echo "scratch of pid 1" > "$root/scratch.dead/.srp-scratch"
+echo "scratch of pid 2" > "$root/scratch.alive/.srp-scratch"
+flock "$root/scratch.alive/.srp-scratch" sleep 60 &
+holder=$!
+for _ in $(seq 50); do flock -n "$root/scratch.alive/.srp-scratch" true || break; sleep 0.1; done
+out=$(bash "$repo/scripts/scratch.sh" reclaim "$root")
+[ ! -e "$root/scratch.dead" ] && pass "a marked scratch with a free lock is reclaimed" || fail "dead scratch kept: $out"
+[ -d "$root/scratch.alive" ] && pass "a marked scratch whose run holds the lock is kept" || fail "live scratch removed"
+[ -d "$root/scratch.unmarked" ] && [ -d "$root/other" ] && pass "unmarked directories are kept" || fail "unmarked removed"
+
+# scratch_create marks and locks its directory for the caller's lifetime
+created=$(bash -c "source '$repo/scripts/scratch.sh'; scratch_create '$root'; echo \"\$scratch\"; flock -n \"\$scratch/.srp-scratch\" true && echo unlocked || echo locked")
+dir=$(sed -n 1p <<< "$created")
+[ "$(sed -n 2p <<< "$created")" = locked ] && [ -f "$dir/.srp-scratch" ] && pass "scratch_create marks and locks its directory" \
+  || fail "scratch_create: $created"
+
+[ "$failures" -eq 0 ] || { echo "test_scratch: $failures failure(s)" >&2; exit 1; }
+echo "test_scratch: passed"

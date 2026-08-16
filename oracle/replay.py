@@ -17,8 +17,9 @@ The rules it replays (plan R15-R23, KTD9, KTD32, KTD53):
   or differs in currency, booking or property is reversal_mismatch; reversals of one parent are
   taken in load order and one that takes the total past the earned amount is over_reversal;
 - missing versions give the unknown member and an unresolved key; deleted bookings count in no
-  booking group; dates are the UTC date of the timestamp; publication is blocked while anything
-  is unresolved, and the last published phase stays published;
+  booking group; dates are the UTC date of the timestamp; in fixture mode publication is blocked
+  while anything is unresolved (live mode publishes anyway), and the last published phase stays
+  published;
 - a metric sums the marts over its inclusive date range, regions and currency.
 """
 
@@ -205,7 +206,8 @@ def replay(scenario, dimensions, fees, expected, exponents):
             "mart_fee_daily": [{"date": d, "region": r, "currency": c, "net_fee_minor": v}
                                for (d, r, c), v in fee_groups.items()],
         }
-        publication = "blocked_unresolved" if unresolved else "published"
+        # fixture mode blocks on any unresolved key (R18); live mode publishes with them visible
+        publication = "blocked_unresolved" if unresolved and expected["mode"] == "fixture" else "published"
         if publication == "published":
             published = n
         phases.append({

@@ -88,7 +88,8 @@ flink_scan() {  # flink_scan NAME CONTAINER_ID EXTRA_TAR_COMMAND: writes $work/N
   report=$(ls -t docs/evidence/raw/secret-scan-"$name"-*.log | sed -n 1p)
   sed -n 's/^\({.*}\)$/\1/p' "$report" | sed -n 1p > "$work/$name.json"
 }
-labels_of() { { grep -o '"[a-z_-]*": \[' "$1" || true; } | tr -d '":[ ' | sort | tr '\n' ' '; }
+labels_of() { { grep -o '"[a-z_-]*": \[' "$1" || true; } | tr -d '":[ ' | { grep -vx scan_errors || true; } | sort | tr '\n' ' '; }
+errors_of() { sed -n 's/.*"error_count": \([0-9]*\).*/\1/p' "$1"; }
 
 for service in flink-jobmanager flink-taskmanager; do
   id=$(docker compose ps -q "$service")
@@ -97,7 +98,9 @@ for service in flink-jobmanager flink-taskmanager; do
   got=$(labels_of "$work/$service.json")
   files=$(sed -n 's/.*"scanned_files": \([0-9]*\).*/\1/p' "$work/$service.json")
   entries=$(sed -n 's/.*"scanned_zip_entries": \([0-9]*\).*/\1/p' "$work/$service.json")
-  if [ "${files:-0}" -lt 1000 ] || [ "${entries:-0}" -lt 1000 ]; then
+  if [ "$(errors_of "$work/$service.json")" != 0 ]; then
+    fail "$service: the scan could not read everything: $(cat "$work/$service.json")"
+  elif [ "${files:-0}" -lt 1000 ] || [ "${entries:-0}" -lt 1000 ]; then
     fail "$service: only ${files:-0} files and ${entries:-0} jar entries were scanned"
   elif [ -z "$got" ] || [ "$got" = "ingest_writer " ]; then
     pass "$service holds at most ingest_writer's own default ('${got}'; $files files, $entries jar entries scanned)"
@@ -109,9 +112,59 @@ client=$(docker compose run -d --no-deps --entrypoint sleep flink-client 300)
 flink_scan flink-client "$client" "tar -C '$repo/flink/target' --transform 's,^\./,opt/job/,' -cf - ."
 docker rm -f "$client" > /dev/null
 got=$(labels_of "$work/flink-client.json")
-if [ "$got" = "ingest_writer " ] && grep -q '\.jar!dc/srp/job/JobConfig\.class' "$work/flink-client.json"; then
+if [ "$got" = "ingest_writer " ] && grep -q '\.jar!dc/srp/job/JobConfig\.class' "$work/flink-client.json" \
+   && [ "$(errors_of "$work/flink-client.json")" = 0 ]; then
   pass "flink-client holds only ingest_writer's own default, found inside the job jar too"
 else fail "flink-client holds '$got' ($(cat "$work/flink-client.json"))"; fi
+
+# Controls for the archive scan, on archives built in the oracle image around a planted secret
+# (stdin only): found two jars deep; a corrupt archive and nesting past the bound are errors.
+planted=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+builder='import io, sys, tarfile, zipfile
+secret = sys.stdin.buffer.read().strip()
+def zipped(name, data):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(name, data)
+    return out.getvalue()
+kind = sys.argv[1]
+if kind == "nested":
+    member, data = "app/outer.jar", zipped("lib/inner.jar", zipped("secret.txt", b"x" + secret + b"y"))
+elif kind == "corrupt":
+    member, data = "app/bad.jar", b"PK\x03\x04" + b"\x00" * 64
+else:
+    data = b"x" + secret + b"y"
+    for level in range(6):
+        data = zipped(f"level{level}.jar", data)
+    member = "app/deep.jar"
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
+    info = tarfile.TarInfo(member)
+    info.size = len(data)
+    tar.addfile(info, io.BytesIO(data))'
+printf 'planted\t%s\n' "$planted" > "$work/planted-secrets"
+for kind in nested corrupt deep; do
+  printf '%s\n' "$planted" | docker compose run --rm --no-deps -T oracle python -I -c "$builder" "$kind" \
+    > "$work/$kind.tar" 2> "$work/$kind.build.log"
+  {
+    wc -c < "$work/planted-secrets"; cat "$work/planted-secrets"
+    echo 0
+    cat "$work/$kind.tar"
+  } > "$work/$kind.stream"
+  set +e
+  docker compose run --rm --no-deps -T oracle python -I -c "$scan_tar" < "$work/$kind.stream" > "$work/$kind.out" 2>&1
+  scan_status=$?
+  set -e
+  sed -n 's/^\({.*}\)$/\1/p' "$work/$kind.out" | sed -n 1p > "$work/$kind.json"
+done
+if [ "$(errors_of "$work/nested.json")" = 0 ] && grep -q '"planted": \["/app/outer.jar!lib/inner.jar!secret.txt"' "$work/nested.json"; then
+  pass "control: a secret two archives deep is found, at outer.jar!lib/inner.jar!secret.txt"
+else fail "control: the nested secret was not found: $(cat "$work/nested.json")"; fi
+if [ "$(errors_of "$work/corrupt.json")" != 0 ] && grep -q 'bad.jar: unreadable archive' "$work/corrupt.json"; then
+  pass "control: a corrupt archive fails the scan"
+else fail "control: a corrupt archive did not fail the scan: $(cat "$work/corrupt.json")"; fi
+if grep -q 'archives nested deeper than 4' "$work/deep.json"; then
+  pass "control: nesting past the bound fails the scan"
+else fail "control: nesting past the bound was not reported: $(cat "$work/deep.json")"; fi
 
 [ "$failures" -eq 0 ] || { echo "test_runtime_secrets: $failures failure(s)" >&2; exit 1; }
 echo "test_runtime_secrets: passed"

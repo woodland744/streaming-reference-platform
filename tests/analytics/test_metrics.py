@@ -27,10 +27,11 @@ REPORT_DIR = os.environ.get("SRP_M5_METRICS_DIR")  # set by `make m5-evidence` t
 @pytest.mark.parametrize("name", ANALYTICS)
 def test_every_expected_metric_matches_the_oracle(db, name, tmp_path):
     report = []
-    for expected in scenarios.load_analytics(name, "expected")["phases"]:
+    oracle = scenarios.load_analytics(name, "expected")
+    for expected in oracle["phases"]:
         run_id = build_phase(db, name, expected["phase"], tmp_path)
         with db.connect("warehouse_runner") as wh:
-            published = compare.publish_clean(wh, run_id)
+            published = compare.publish_clean(wh, run_id, oracle["mode"])
             current = compare.pointer(wh)
         want_pointer = None if expected["published_phase"] is None else f"{name}-p{expected['published_phase']}"
         assert (published, current) == (expected["publication"] == "published", want_pointer)
@@ -103,3 +104,51 @@ def test_metric_sql_is_read_from_the_files_unchanged():
         text = (metrics.SQL / f"{name}.sql").read_text("utf-8")
         assert "%(run_id)s" in text and "%(currency)s" in text and "%(regions)s" in text
         assert "published." in text and " wh." not in text
+
+
+def test_a_multi_day_rate_is_the_ratio_of_sums_not_the_mean_of_daily_rates(db, tmp_path):
+    """North: 0 of 1 on 2026-12-01, 1 of 3 on 2026-12-02; over both days 1/4, not (0 + 1/3) / 2."""
+    run_id = build_phase(db, "unknown-member-live", 1, tmp_path)
+    with db.connect("warehouse_runner") as wh:
+        assert compare.publish_clean(wh, run_id, "live")
+    first, second = date(2026, 12, 1), date(2026, 12, 2)
+    with db.connect("dashboard_reader") as dash:
+        rate = {days: metrics.run_sql(dash, "cancellation_rate", run_id, metrics.Filter(*days, "EUR", ("north",)))[0]
+                for days in ((first, first), (second, second), (first, second))}
+    daily = [rate[(first, first)]["rate"], rate[(second, second)]["rate"]]
+    both = rate[(first, second)]
+    assert daily[0] == 0 and abs(daily[1] - Decimal(1) / 3) < Decimal("1e-15")
+    assert (both["numerator"], both["denominator"], both["rate"]) == (1, 4, Decimal("0.25"))
+    assert both["rate"] != sum(daily) / 2
+
+
+def test_the_unknown_region_is_selectable_like_any_other(db, tmp_path):
+    """Live mode publishes with unknown members; regions=None includes them and ['unknown'] selects
+    exactly them (the oracle's expectations also cover this; here against the per-region parts)."""
+    run_id = build_phase(db, "unknown-member-live", 1, tmp_path)
+    with db.connect("warehouse_runner") as wh:
+        assert compare.publish_clean(wh, run_id, "live")
+    span = (date(2026, 12, 1), date(2026, 12, 2))
+    with db.connect("dashboard_reader") as dash:
+        bookings = {regions: metrics.run_sql(dash, "bookings", run_id, metrics.Filter(*span, "EUR", regions))[0]["bookings"]
+                    for regions in (None, ("unknown",), ("north",))}
+        rows = metrics.detail(dash, run_id, metrics.Filter(*span, "EUR", ("unknown",)))
+    assert bookings == {None: 6, ("unknown",): 2, ("north",): 4}
+    assert sorted(r["booking_id"] for r in rows) == ["UN2", "UN3"] and {r["property_region"] for r in rows} == {"unknown"}
+
+
+def test_a_published_run_cannot_be_rebuilt(db, tmp_path):
+    """KTD59: once published, a run's outputs never change: dbt refuses to build it again."""
+    run_id = build_phase(db, "fee-reversal", 1, tmp_path)
+    with db.connect("warehouse_runner") as wh:
+        assert compare.publish_clean(wh, run_id)
+    query = ("SELECT 'b', to_jsonb(m) FROM published.mart_booking_daily m UNION ALL "
+             "SELECT 'f', to_jsonb(m) FROM published.mart_fee_daily m UNION ALL "
+             "SELECT 'k', to_jsonb(b) FROM published.fct_booking b ORDER BY 1, 2")
+    with db.connect("dashboard_reader") as dash:
+        before = dash.execute(query).fetchall()
+    result = compare.dbt("build", db.name, run_id, tmp_path)
+    messages = " ".join(str(r.message) for r in result.result or ())
+    assert not result.success and "published and cannot be rebuilt" in messages
+    with db.connect("dashboard_reader") as dash:
+        assert dash.execute(query).fetchall() == before and before

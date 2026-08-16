@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SQL = Path(__file__).resolve().parent / "sql" / "metrics"
+DETAIL_LIMIT = 5000  # detail rows per query (KTD60); the rows carry the full matching count
 
 
 @dataclass(frozen=True)
@@ -42,9 +43,9 @@ def sql_text(name):
     return (SQL / f"{name}.sql").read_text("utf-8")
 
 
-def run_sql(conn, name, run_id, f):
-    """Rows of sql/metrics/<name>.sql for run_id and filter f, as dicts."""
-    cur = conn.execute(sql_text(name), f.params(run_id))
+def run_sql(conn, name, run_id, f, **extra):
+    """Rows of sql/metrics/<name>.sql for run_id and filter f (plus any extra parameters), as dicts."""
+    cur = conn.execute(sql_text(name), {**f.params(run_id), **extra})
     names = [c.name for c in cur.description]
     return [dict(zip(names, row)) for row in cur.fetchall()]
 
@@ -92,5 +93,6 @@ def trend_fee(conn, run_id, f, sql=run_sql):
     return sql(conn, "daily_trend_fee", run_id, f)
 
 
-def detail(conn, run_id, f, sql=run_sql):
-    return sql(conn, "detail", run_id, f)
+def detail(conn, run_id, f, sql=run_sql, row_limit=DETAIL_LIMIT):
+    """At most row_limit bookings of the cohort; each row's `matching` is the full count."""
+    return sql(conn, "detail", run_id, f, row_limit=row_limit)

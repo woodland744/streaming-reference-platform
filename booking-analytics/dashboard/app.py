@@ -80,5 +80,7 @@ if fee_series:
 else:
     st.info("No fees in this cohort.")
 st.subheader("Bookings")
-st.dataframe([{**r, "property_region": label(r["property_region"]), "customer_segment": label(r["customer_segment"]),
+matching = rows[0]["matching"] if rows else 0
+st.caption(f"Showing {len(rows)} of {matching} bookings")
+st.dataframe([{**{k: v for k, v in r.items() if k != "matching"}, "property_region": label(r["property_region"]), "customer_segment": label(r["customer_segment"]),
                "amount": display(r["amount_minor"], exponents[r["currency"]])} for r in rows])

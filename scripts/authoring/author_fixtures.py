@@ -373,7 +373,9 @@ def phase(n, publication, *, events, bookings, customers, properties, fees=(), f
             "mart_booking_daily": list(mart_booking), "mart_fee_daily": list(mart_fee), "metrics": list(metrics)}
 
 
-def analytics(name, description, covers, emissions, dimensions, fees, phases, late_possible=()):
+def analytics(name, description, covers, emissions, dimensions, fees, phases, late_possible=(), mode="fixture"):
+    # mode: "fixture" blocks publication on any unresolved key (R18); "live" publishes with the
+    # unknown member and the unresolved keys visible (plan, live mode).
     # Final ingestion rows copy the last phase's hand-typed fct_booking; event_ref names the
     # emission carrying that booking revision.
     refs = {(e["event"]["booking_id"], e["event"]["booking_version"]): e["ref"] for e in emissions}
@@ -384,7 +386,7 @@ def analytics(name, description, covers, emissions, dimensions, fees, phases, la
              bookings=final, analytics=True, late_possible=late_possible)
     write(f"booking-analytics/fixtures/dimensions/{name}.json", {"scenario": name, "revisions": dimensions})
     write(f"booking-analytics/fixtures/fees/{name}.json", {"scenario": name, "entries": fees})
-    write(f"booking-analytics/fixtures/expected/{name}.json", {"scenario": name, "phases": phases})
+    write(f"booking-analytics/fixtures/expected/{name}.json", {"scenario": name, "mode": mode, "phases": phases})
 
 
 BASE_DIMS = [dim("customer", "C1", 1, "2025-01-01T00:00:00", "2025-01-01T00:00:00", segment="leisure"),
@@ -762,3 +764,53 @@ analytics("cancellation-cohorts",
                                  {"active_booking_value": "0.00", "net_fee_revenue": "0.00"}, regions=["north"]),
                           metric("2026-11-02", "2026-11-02", "EUR", 3, (0, 3), 90000, 0,
                                  {"active_booking_value": "900.00", "net_fee_revenue": "0.00"}, regions=["south"])])])
+
+# 20 unknown-member-live ------------------------------------------------------------------------
+# Live mode: property P9's first version starts 2026-12-05, so the bookings and the fee on P9
+# before it carry the unknown region, the run still publishes, and the unknown member is a region
+# of its own in the metrics. North over two days is a ratio of sums, 1/4, where the mean of the
+# daily ratios would be (0/1 + 1/3) / 2 = 1/6.
+analytics("unknown-member-live",
+          "Live mode: bookings and a fee on a property before its first version get the unknown region and unresolved keys, and the run is published anyway; metrics select the unknown region like any other. North over two days has a cancellation rate of 1/4 (ratio of sums), not the mean of the daily ratios.",
+          ["R18", "R21", "R24", "KTD11", "test matrix: missing dimension (live), dashboard filter (unknown, multi-day ratio)"],
+          [ev("e1", "un-e1", "c", "UN1", 1, "2026-12-01T09:00:00", "2026-12-01T09:00:00", 10000),
+           ev("e2", "un-e2", "c", "UN2", 1, "2026-12-01T10:00:00", "2026-12-01T10:00:00", 20000, prop="P9", partition=1),
+           ev("e3", "un-e3", "c", "UN3", 1, "2026-12-01T10:30:00", "2026-12-01T10:30:00", 25000, prop="P9", partition=2),
+           ev("e4", "un-e4", "x", "UN3", 2, "2026-12-01T12:00:00", "2026-12-01T10:30:00", 25000, prop="P9", partition=2),
+           ev("e5", "un-e5", "c", "UN4", 1, "2026-12-02T09:00:00", "2026-12-02T09:00:00", 30000),
+           ev("e6", "un-e6", "c", "UN5", 1, "2026-12-02T10:00:00", "2026-12-02T10:00:00", 40000, partition=1),
+           ev("e7", "un-e7", "c", "UN6", 1, "2026-12-02T11:00:00", "2026-12-02T11:00:00", 50000, partition=2),
+           ev("e8", "un-e8", "x", "UN6", 2, "2026-12-02T12:00:00", "2026-12-02T11:00:00", 50000, partition=2)],
+          [dim("customer", "C1", 1, "2025-01-01T00:00:00", "2025-01-01T00:00:00", segment="leisure"),
+           dim("property", "P1", 1, "2025-01-01T00:00:00", "2025-01-01T00:00:00", region="north"),
+           dim("property", "P9", 1, "2026-12-05T00:00:00", "2026-12-05T00:00:00", region="east")],
+          [fee("un-F1", "UN1", "P1", "earned", 100, "EUR", "2026-12-01T09:00:00"),
+           fee("un-F2", "UN2", "P9", "earned", 200, "EUR", "2026-12-01T11:00:00")],
+          [phase(1, "published",
+                 events=["un-e1", "un-e2", "un-e3", "un-e4", "un-e5", "un-e6", "un-e7", "un-e8"],
+                 bookings=[fbook("UN1", 1, "confirmed", 10000, "EUR", "2026-12-01T09:00:00", "leisure", "north"),
+                           fbook("UN2", 1, "confirmed", 20000, "EUR", "2026-12-01T10:00:00", "leisure", "unknown", prop="P9"),
+                           fbook("UN3", 2, "cancelled", 25000, "EUR", "2026-12-01T10:30:00", "leisure", "unknown", prop="P9"),
+                           fbook("UN4", 1, "confirmed", 30000, "EUR", "2026-12-02T09:00:00", "leisure", "north"),
+                           fbook("UN5", 1, "confirmed", 40000, "EUR", "2026-12-02T10:00:00", "leisure", "north"),
+                           fbook("UN6", 2, "cancelled", 50000, "EUR", "2026-12-02T11:00:00", "leisure", "north")],
+                 customers=[interval("C1", 1, "2025-01-01T00:00:00", OPEN_END, True, segment="leisure")],
+                 properties=[interval("P1", 1, "2025-01-01T00:00:00", OPEN_END, True, region="north"),
+                             interval("P9", 1, "2026-12-05T00:00:00", OPEN_END, True, region="east")],
+                 fees=[ffee("un-F1", "UN1", "P1", "earned", 100, "EUR", "2026-12-01T09:00:00", "north"),
+                       ffee("un-F2", "UN2", "P9", "earned", 200, "EUR", "2026-12-01T11:00:00", "unknown")],
+                 unresolved=[{"kind": "property", "key": "P9", "as_of": ts("2026-12-01T10:00:00"), "referenced_by": "UN2"},
+                             {"kind": "property", "key": "P9", "as_of": ts("2026-12-01T10:30:00"), "referenced_by": "UN3"},
+                             {"kind": "property", "key": "P9", "as_of": ts("2026-12-01T11:00:00"), "referenced_by": "un-F2"}],
+                 mart_booking=[mbook("2026-12-01", "north", "EUR", 1, 0, 10000),
+                               mbook("2026-12-01", "unknown", "EUR", 2, 1, 20000),
+                               mbook("2026-12-02", "north", "EUR", 3, 1, 70000)],
+                 mart_fee=[mfee("2026-12-01", "north", "EUR", 100),
+                           mfee("2026-12-01", "unknown", "EUR", 200)],
+                 metrics=[metric("2026-12-01", "2026-12-02", "EUR", 6, (2, 6), 100000, 300,
+                                 {"active_booking_value": "1000.00", "net_fee_revenue": "3.00"}),
+                          metric("2026-12-01", "2026-12-01", "EUR", 2, (1, 2), 20000, 200,
+                                 {"active_booking_value": "200.00", "net_fee_revenue": "2.00"}, regions=["unknown"]),
+                          metric("2026-12-01", "2026-12-02", "EUR", 4, (1, 4), 80000, 100,
+                                 {"active_booking_value": "800.00", "net_fee_revenue": "1.00"}, regions=["north"])])],
+          mode="live")

@@ -1,5 +1,6 @@
 {
   "scenario": "missing-parent",
+  "mode": "fixture",
   "phases": [
     {
       "phase": 1,
