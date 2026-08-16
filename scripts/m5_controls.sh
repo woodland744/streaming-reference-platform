@@ -81,8 +81,8 @@ control inclusive-date-to booking-analytics/metrics.py \
   'assert got == expected["metrics"]'
 
 control empty-cohort-zero booking-analytics/dashboard/app.py \
-  'mid.metric("Cancellation rate", NO_RATE)' \
-  'mid.metric("Cancellation rate", "0.0 %")' \
+  'c_rate.metric("Cancellation rate", NO_RATE)' \
+  'c_rate.metric("Cancellation rate", "0.0 %")' \
   tests/dashboard/test_app.py::test_an_empty_cohort_shows_the_empty_state_not_zero_percent \
   'assert cards(at)["Cancellation rate"] == "—" and cards(at)["Bookings"] == "0"'
 
