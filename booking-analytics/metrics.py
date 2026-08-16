@@ -9,6 +9,7 @@ reads the published pointer once (published_run) and passes that run everywhere.
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 SQL = Path(__file__).resolve().parent / "sql" / "metrics"
@@ -35,9 +36,15 @@ class Filter:
                 "currency": self.currency, "regions": None if self.regions is None else list(self.regions)}
 
 
+@lru_cache(maxsize=None)
+def sql_text(name):
+    """The text of sql/metrics/<name>.sql, read once per process."""
+    return (SQL / f"{name}.sql").read_text("utf-8")
+
+
 def run_sql(conn, name, run_id, f):
     """Rows of sql/metrics/<name>.sql for run_id and filter f, as dicts."""
-    cur = conn.execute((SQL / f"{name}.sql").read_text("utf-8"), f.params(run_id))
+    cur = conn.execute(sql_text(name), f.params(run_id))
     names = [c.name for c in cur.description]
     return [dict(zip(names, row)) for row in cur.fetchall()]
 

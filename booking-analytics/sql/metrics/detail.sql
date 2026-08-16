@@ -5,8 +5,8 @@ select b.booking_id, b.booking_version, b.status, b.amount_minor, b.currency, b.
        b.customer_segment, b.property_region
 from published.fct_booking as b
 where b.run_id = %(run_id)s
-  and (b.booked_at at time zone 'UTC')::date >= %(date_from)s
-  and (b.booked_at at time zone 'UTC')::date < %(date_to)s
+  and b.booked_at >= %(date_from)s::timestamp at time zone 'UTC'
+  and b.booked_at < %(date_to)s::timestamp at time zone 'UTC'
   and b.currency = %(currency)s
   and (%(regions)s::text[] is null or b.property_region = any(%(regions)s::text[]))
   and b.status <> 'deleted'

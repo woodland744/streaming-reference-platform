@@ -12,11 +12,17 @@ from pathlib import Path
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import views  # noqa: E402
 from metrics import Filter, display  # noqa: E402
 
 UNKNOWN = "unknown"
 NO_RATE = "—"
+
+
+def label(value):
+    """How the dashboard shows the unknown member (R18)."""
+    return "Unknown" if value == UNKNOWN else value
 
 st.set_page_config(page_title="Booking dashboard", layout="wide")
 st.title("Booking dashboard")
@@ -39,7 +45,7 @@ if first is None:
 with st.sidebar:
     dates = st.date_input("Date range (UTC)", value=(first, last), key="dates")
     chosen = st.multiselect("Regions (none selected: all)", regions, key="regions",
-                            format_func=lambda r: "Unknown" if r == UNKNOWN else r)
+                            format_func=label)
     currency = st.selectbox("Currency", sorted(exponents), key="currency")
 if len(dates) != 2:
     st.info("Choose both ends of the date range.")
@@ -48,17 +54,17 @@ if len(dates) != 2:
 f = Filter(dates[0], dates[1], currency, tuple(chosen) or None)
 values = views.cards(run_id, f, exponents)
 
-left, mid, right, last_col = st.columns(4)
-left.metric("Bookings", values["bookings"], help="Distinct non-deleted bookings by UTC booking date")
+c_bookings, c_rate, c_active, c_fee = st.columns(4)
+c_bookings.metric("Bookings", values["bookings"], help="Distinct non-deleted bookings by UTC booking date")
 rate = values["cancellation_rate"]
 if rate is None:
-    mid.metric("Cancellation rate", NO_RATE)
+    c_rate.metric("Cancellation rate", NO_RATE)
     st.info("No bookings in this cohort: the cancellation rate has no value.")
 else:
-    mid.metric("Cancellation rate", f"{100 * rate['numerator'] / rate['denominator']:.1f} %",
+    c_rate.metric("Cancellation rate", f"{100 * rate['numerator'] / rate['denominator']:.1f} %",
                help=f"{rate['numerator']} cancelled of {rate['denominator']} bookings")
-right.metric("Active booking value", f"{values['display']['active_booking_value']} {currency}")
-last_col.metric("Net fee revenue", f"{values['display']['net_fee_revenue']} {currency}",
+c_active.metric("Active booking value", f"{values['display']['active_booking_value']} {currency}")
+c_fee.metric("Net fee revenue", f"{values['display']['net_fee_revenue']} {currency}",
                 help="Signed fees by their own UTC effective date")
 
 booking_series, fee_series, rows = views.series(run_id, f)
@@ -74,6 +80,5 @@ if fee_series:
 else:
     st.info("No fees in this cohort.")
 st.subheader("Bookings")
-st.dataframe([{**r, "property_region": "Unknown" if r["property_region"] == UNKNOWN else r["property_region"],
-               "customer_segment": "Unknown" if r["customer_segment"] == UNKNOWN else r["customer_segment"],
+st.dataframe([{**r, "property_region": label(r["property_region"]), "customer_segment": label(r["customer_segment"]),
                "amount": display(r["amount_minor"], exponents[r["currency"]])} for r in rows])

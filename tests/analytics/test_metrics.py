@@ -21,11 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "booking-analytics"))
 import metrics  # noqa: E402
 
-REPORT_DIR = os.environ.get("SRP_M5_METRICS_DIR")  # set by `make metrics-oracle` to keep the evidence
-
-
-def pointer(conn):
-    return conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+REPORT_DIR = os.environ.get("SRP_M5_METRICS_DIR")  # set by `make m5-evidence` to keep the evidence
 
 
 @pytest.mark.parametrize("name", ANALYTICS)
@@ -35,7 +31,7 @@ def test_every_expected_metric_matches_the_oracle(db, name, tmp_path):
         run_id = build_phase(db, name, expected["phase"], tmp_path)
         with db.connect("warehouse_runner") as wh:
             published = compare.publish_clean(wh, run_id)
-            current = pointer(wh)
+            current = compare.pointer(wh)
         want_pointer = None if expected["published_phase"] is None else f"{name}-p{expected['published_phase']}"
         assert (published, current) == (expected["publication"] == "published", want_pointer)
         with db.connect("dashboard_reader") as dash:
@@ -43,8 +39,7 @@ def test_every_expected_metric_matches_the_oracle(db, name, tmp_path):
             exponents = metrics.currencies(dash)
             got = [metrics.metrics(dash, current, metrics.Filter.from_oracle(m["filter"]), exponents)
                    for m in expected["metrics"]]
-        report.append({"phase": expected["phase"], "published_run": current, "metrics": got,
-                       "matches": got == expected["metrics"]})
+        report.append({"phase": expected["phase"], "published_run": current, "metrics": got})
         assert got == expected["metrics"]
     if REPORT_DIR:
         Path(REPORT_DIR).mkdir(parents=True, exist_ok=True)

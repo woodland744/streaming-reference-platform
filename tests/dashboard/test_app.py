@@ -3,7 +3,6 @@ cards equal metrics.py for the same run and filter, JPY shows whole yen only, an
 shows the empty state, no generation shows nothing, and a publication in the middle of a script
 run never changes the run that script run reads."""
 
-import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -40,7 +39,7 @@ def publish_all(db, name, tmp_path):
         with db.connect("warehouse_runner") as wh:
             compare.publish_clean(wh, run_id)
     with db.connect("warehouse_runner") as wh:
-        return wh.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+        return compare.pointer(wh)
 
 
 def app(f=None):

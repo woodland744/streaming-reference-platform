@@ -3,7 +3,8 @@
 # control changes one line of the clone, runs the test that guards it in dev, and requires that
 # test to fail at the assertion under test (its failure text names it); then it restores the
 # clone with git and verifies the restore before the next control. A failed restore stops the run.
-# Needs the core stack (run it through `make m5-controls`). Writes docs/evidence/raw/<out>/.
+# "Fails at" means the line pytest marks with ">" in the failure is the expected assertion.
+# Needs the core stack (run it through `make m5-evidence`). Writes docs/evidence/raw/<out>/.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -15,7 +16,8 @@ mkdir -p "$out"
 scratch=$(mktemp -d "$repo/docs/evidence/raw/scratch.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 git clone --quiet --local "$repo" "$scratch/repo"
-clone_rel=${scratch#"$repo"/}/repo
+scratch_rel=${scratch#"$repo"/}
+clone_rel=$scratch_rel/repo
 failures=0
 
 # control NAME FILE OLD NEW TEST EXPECTED_TEXT: OLD must occur exactly once in FILE
@@ -32,11 +34,13 @@ text = open(path).read()
 assert text.count(old) == 1, f"{path}: the mutated text must occur exactly once"
 open(path, "w").write(text.replace(old, new))
 PY
-  ' sh "$clone_rel" "$file" "/workspace/${scratch#"$repo"/}/old" "/workspace/${scratch#"$repo"/}/new" "$test" \
+  ' sh "$clone_rel" "$file" "/workspace/$scratch_rel/old" "/workspace/$scratch_rel/new" "$test" \
     "/workspace/$out/$name.txt" > "$out/$name.run.log" 2>&1
   status=$?
   set -e
-  if [ "$status" -ne 0 ] && grep -q "FAILED" "$out/$name.txt" && grep -qF -- "$expected" "$out/$name.txt"; then
+  # the line pytest marks with ">" is where the test failed; it must be the assertion under test
+  grep -E '^>' "$out/$name.txt" > "$out/$name.failed-at" || true
+  if [ "$status" -ne 0 ] && grep -q "FAILED" "$out/$name.txt" && grep -qF -- "$expected" "$out/$name.failed-at"; then
     echo "ok: $name fails at: $expected"
   else
     echo "FAIL: $name: exit $status, expected failure text not found (see $out/$name.txt)" >&2
@@ -68,7 +72,7 @@ control unpublished-rows booking-analytics/dbt/models/published/published_mart_b
   'where m.run_id in (select p.run_id from {{ source('"'"'ops'"'"', '"'"'publication'"'"') }} as p)' \
   'where true' \
   tests/analytics/test_metrics.py::test_a_run_that_was_never_published_returns_nothing \
-  'values["net_fee_revenue_minor"], trend_b, trend_f, rows) == (0, None, 0, 0, [], [], [])'
+  'assert (values["bookings"], values["cancellation_rate"], values["active_booking_value_minor"],'
 
 control inclusive-date-to booking-analytics/metrics.py \
   '"date_to": self.date_to + timedelta(days=1)' \

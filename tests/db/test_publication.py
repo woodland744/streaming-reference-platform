@@ -16,12 +16,14 @@ def sealed(db, *runs):
 def test_publish_is_a_compare_and_swap(db):
     sealed(db, "run-1", "run-2", "run-3")
     with db.connect("warehouse_runner") as wh:
-        publish = lambda run, base: wh.execute("SELECT ops.publish(%s, %s)", (run, base)).fetchone()[0]  # noqa: E731
+        def publish(run, base):
+            return wh.execute("SELECT ops.publish(%s, %s)", (run, base)).fetchone()[0]
+
         assert publish("run-1", None) is True
         assert publish("run-2", None) is False          # the pointer is no longer empty: superseded
         assert publish("run-2", "run-1") is True
         assert publish("run-3", "run-1") is False       # based on a stale pointer
-        assert wh.execute("SELECT run_id FROM ops.published_pointer").fetchall() == [("run-2",)]
+        assert compare.pointer(wh) == "run-2"
         assert wh.execute("SELECT run_id, base_run_id FROM ops.publication ORDER BY published_at").fetchall() \
             == [("run-1", None), ("run-2", "run-1")]
 
@@ -30,7 +32,7 @@ def test_only_a_sealed_run_can_be_published(db):
     with db.connect("warehouse_runner") as wh:
         with pytest.raises(psycopg.errors.ForeignKeyViolation, match="only a sealed run"):
             wh.execute("SELECT ops.publish('never-sealed', NULL)")
-        assert wh.execute("SELECT run_id FROM ops.published_pointer").fetchone() == (None,)
+        assert compare.pointer(wh) is None
 
 
 def test_the_dashboard_reads_the_pointer_and_currencies_only(db):

@@ -9,6 +9,7 @@ script run; together they let a test move the pointer in the middle of a script 
 
 import os
 import sys
+from collections import deque
 from pathlib import Path
 
 import psycopg
@@ -17,7 +18,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import metrics  # noqa: E402
 
-QUERY_LOG = []
+QUERY_LOG = deque(maxlen=1000)   # bounded: the dashboard process runs for days
 AFTER_FIRST_QUERY = None
 _queries_this_run = {"n": 0}
 
@@ -56,29 +57,39 @@ def published_run():
     return metrics.published_run(connection())
 
 
-def currencies():
+@st.cache_data(show_spinner=False, ttl=300)
+def _currencies(target_key):
     return metrics.currencies(connection())
 
 
+def currencies():
+    return _currencies(target())
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def _regions_and_dates(target_key, run_id):
+    rows = connection().execute(
+        "SELECT region, min(date), max(date) FROM (SELECT region, date FROM published.mart_booking_daily "
+        "WHERE run_id = %(r)s UNION ALL SELECT region, date FROM published.mart_fee_daily WHERE run_id = %(r)s) AS d "
+        "GROUP BY region ORDER BY region", {"r": run_id}).fetchall()
+    if not rows:
+        return [], None, None
+    return [r[0] for r in rows], min(r[1] for r in rows), max(r[2] for r in rows)
+
+
 def regions_and_dates(run_id):
-    """The run's regions and booking/fee date span, for the filter widgets (not a metric)."""
-    conn = connection()
-    regions = [r for (r,) in conn.execute(
-        "SELECT region FROM published.mart_booking_daily WHERE run_id = %(r)s UNION "
-        "SELECT region FROM published.mart_fee_daily WHERE run_id = %(r)s ORDER BY 1", {"r": run_id}).fetchall()]
-    first, last = conn.execute(
-        "SELECT min(date), max(date) FROM (SELECT date FROM published.mart_booking_daily WHERE run_id = %(r)s "
-        "UNION ALL SELECT date FROM published.mart_fee_daily WHERE run_id = %(r)s) AS d", {"r": run_id}).fetchone()
-    return regions, first, last
+    """The run's regions and booking/fee date span, for the filter widgets (not a metric). A
+    published generation never changes, so this is cached by run."""
+    return _regions_and_dates(target(), run_id)
 
 
-@st.cache_data(show_spinner=False)
-def _cards(where, run_id, f, exponents):
+@st.cache_data(show_spinner=False, max_entries=64)
+def _cards(target_key, run_id, f, exponents):
     return metrics.metrics(connection(), run_id, f, dict(exponents), sql=_logged_sql)
 
 
-@st.cache_data(show_spinner=False)
-def _series(where, run_id, f):
+@st.cache_data(show_spinner=False, max_entries=16)
+def _series(target_key, run_id, f):
     conn = connection()
     return (metrics.trend_booking(conn, run_id, f, sql=_logged_sql), metrics.trend_fee(conn, run_id, f, sql=_logged_sql),
             metrics.detail(conn, run_id, f, sql=_logged_sql))
