@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # scripts/scratch.sh: reclaim removes only marked scratch directories whose lock is free; an
-# unmarked directory and a marked one whose run still holds the lock are kept. Works in a mktemp
-# root of its own.
+# unmarked directory and a marked one whose run still holds the lock are kept; scratch_release
+# leaves nothing. Works in a mktemp root under docs/evidence/raw, on the repo's own (NTFS) mount,
+# where a file still open is removed late.
 set -euo pipefail
 shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-root=$(mktemp -d)
+root=$(mktemp -d "$repo/docs/evidence/raw/scratch-test.XXXXXX")
 holder=""
 trap '[ -z "$holder" ] || kill "$holder" 2> /dev/null || true; rm -rf "$root"' EXIT
 failures=0
@@ -29,6 +30,10 @@ created=$(bash -c "source '$repo/scripts/scratch.sh'; scratch_create '$root'; ec
 dir=$(sed -n 1p <<< "$created")
 [ "$(sed -n 2p <<< "$created")" = locked ] && [ -f "$dir/.srp-scratch" ] && pass "scratch_create marks and locks its directory" \
   || fail "scratch_create: $created"
+
+# scratch_release closes the lock and removes the directory, leaving nothing behind
+released=$(bash -c "source '$repo/scripts/scratch.sh'; scratch_create '$root'; echo \"\$scratch\"; scratch_release")
+[ -n "$released" ] && [ ! -e "$released" ] && pass "scratch_release removes its scratch" || fail "scratch_release left $released"
 
 [ "$failures" -eq 0 ] || { echo "test_scratch: $failures failure(s)" >&2; exit 1; }
 echo "test_scratch: passed"

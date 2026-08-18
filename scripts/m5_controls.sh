@@ -17,7 +17,7 @@ mkdir -p "$out"
 source "$repo/scripts/scratch.sh"
 scratch_reclaim "$repo/docs/evidence/raw"   # leftovers of controls that died without their trap
 scratch_create "$repo/docs/evidence/raw"     # marked and locked for this run's lifetime
-trap 'rm -rf "$scratch"' EXIT
+trap 'scratch_release' EXIT
 git clone --quiet --local "$repo" "$scratch/repo"
 scratch_rel=${scratch#"$repo"/}
 clone_rel=$scratch_rel/repo
