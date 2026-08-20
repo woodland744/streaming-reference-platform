@@ -19,11 +19,20 @@ scratch_create() {  # scratch_create ROOT: sets scratch; the caller keeps fd 5 o
   flock -n 5
 }
 
+scratch_remove() {  # scratch_remove DIR: rm -rf with a bounded retry
+  # On the NTFS workspace, deletions just made can still be pending when rm -rf reaches the parent
+  # directory ("Directory not empty"); they settle within moments, so retry for up to 10 s.
+  local tries=0
+  until rm -rf -- "$1" 2> /dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 20 ] || { rm -rf -- "$1"; return; }
+    sleep 0.5
+  done
+}
+
 scratch_release() {  # scratch_release: close fd 5, then remove this run's scratch
-  # The marker must be closed first: on the NTFS workspace a file still open is removed late, and
-  # the directory would not be empty yet.
-  exec 5<&-
-  rm -rf -- "$scratch"
+  exec 5<&-   # the marker is closed first: a file still open is removed late on NTFS
+  scratch_remove "$scratch"
 }
 
 scratch_reclaim() {  # scratch_reclaim ROOT: remove marked, unlocked leftovers
@@ -35,7 +44,7 @@ scratch_reclaim() {  # scratch_reclaim ROOT: remove marked, unlocked leftovers
       continue
     fi
     if flock -n "$dir/$SCRATCH_MARKER" true; then
-      rm -rf -- "$dir"
+      scratch_remove "$dir"
       echo "scratch: reclaimed $dir"
     else
       echo "scratch: kept $dir (its run still holds the lock)"

@@ -9,7 +9,10 @@ shopt -s inherit_errexit
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 root=$(mktemp -d "$repo/docs/evidence/raw/scratch-test.XXXXXX")
 holder=""
-trap '[ -z "$holder" ] || kill "$holder" 2> /dev/null || true; rm -rf "$root"' EXIT
+# the lock holder must be gone (and its file closed) before the removal, on NTFS
+# shellcheck source=scripts/scratch.sh
+source "$repo/scripts/scratch.sh"
+trap '[ -z "$holder" ] || { kill "$holder" 2> /dev/null; wait "$holder" 2> /dev/null || true; }; scratch_remove "$root"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 pass() { echo "ok: $*"; }
@@ -17,7 +20,8 @@ pass() { echo "ok: $*"; }
 mkdir "$root/scratch.unmarked" "$root/scratch.dead" "$root/scratch.alive" "$root/other"
 echo "scratch of pid 1" > "$root/scratch.dead/.srp-scratch"
 echo "scratch of pid 2" > "$root/scratch.alive/.srp-scratch"
-flock "$root/scratch.alive/.srp-scratch" sleep 60 &
+# one process holds the lock and the open file, so killing it releases both
+bash -c 'exec 6< "$1"; flock 6; exec sleep 60' _ "$root/scratch.alive/.srp-scratch" &
 holder=$!
 for _ in $(seq 50); do flock -n "$root/scratch.alive/.srp-scratch" true || break; sleep 0.1; done
 out=$(bash "$repo/scripts/scratch.sh" reclaim "$root")
