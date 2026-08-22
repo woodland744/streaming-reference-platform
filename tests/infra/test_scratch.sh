@@ -43,13 +43,14 @@ racing="$root/race"
 mkdir "$racing"
 SRP_SCRATCH_TEST_PAUSE=3 bash -c "source '$repo/scripts/scratch.sh'; scratch_create '$racing'; sleep 3" &
 creator=$!
-for _ in $(seq 50); do [ -n "$(ls -d "$racing"/scratch.* 2> /dev/null)" ] && break; sleep 0.1; done
+count() { find "$racing" -mindepth 1 -maxdepth 1 -name 'scratch.*' | wc -l; }
+for _ in $(seq 50); do [ "$(count)" -gt 0 ] && break; sleep 0.1; done
 sleep 1
 bash "$repo/scripts/scratch.sh" reclaim "$racing" > /dev/null
-mid=$(ls -d "$racing"/scratch.* 2> /dev/null | wc -l)
+mid=$(count)
 sleep 3   # the marker is written now, with the lock still held
 bash "$repo/scripts/scratch.sh" reclaim "$racing" > /dev/null
-after=$(ls -d "$racing"/scratch.* 2> /dev/null | wc -l)
+after=$(count)
 wait "$creator" || true
 [ "$mid" -eq 1 ] && [ "$after" -eq 1 ] && pass "a reclaim during scratch_create keeps the directory" \
   || fail "a reclaim during scratch_create removed it (during the window: $mid, after the marker: $after)"
