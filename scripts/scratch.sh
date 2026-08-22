@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scratch directories under docs/evidence/raw that a run can prove it made (CLAUDE.md: delete only
-# what you provably created). `create` makes one with mktemp, writes a marker into it and holds a
-# flock on the marker through the caller's fd 5 for as long as the caller lives. `reclaim` removes
+# what you provably created). `create` makes one with mktemp, takes a flock on its lock file
+# through the caller's fd 5 (held for as long as the caller lives) and only then writes the marker. `reclaim` removes
 # only directories named scratch.* that carry the marker and whose lock nobody holds (a run that
 # died without its EXIT trap); unmarked or locked directories are left alone and listed.
 #   source scripts/scratch.sh; scratch_create ROOT   -> sets $scratch, holds fd 5
@@ -11,12 +11,16 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 SCRATCH_MARKER=.srp-scratch
+SCRATCH_LOCK=.srp-scratch.lock
 
 scratch_create() {  # scratch_create ROOT: sets scratch; the caller keeps fd 5 open
+  # The lock is taken before the marker is written: a reclaim reaches a directory either without a
+  # marker (not ours yet: kept) or with a held lock (kept), never marked and unlocked.
   scratch=$(mktemp -d "$1/scratch.XXXXXX")
-  echo "scratch of pid $$" > "$scratch/$SCRATCH_MARKER"
-  exec 5< "$scratch/$SCRATCH_MARKER"
+  exec 5> "$scratch/$SCRATCH_LOCK"
   flock -n 5
+  [ -z "${SRP_SCRATCH_TEST_PAUSE:-}" ] || sleep "$SRP_SCRATCH_TEST_PAUSE"   # tests hold the window open
+  echo "scratch of pid $$" > "$scratch/$SCRATCH_MARKER"
 }
 
 scratch_remove() {  # scratch_remove DIR: rm -rf with a bounded retry
@@ -31,7 +35,7 @@ scratch_remove() {  # scratch_remove DIR: rm -rf with a bounded retry
 }
 
 scratch_release() {  # scratch_release: close fd 5, then remove this run's scratch
-  exec 5<&-   # the marker is closed first: a file still open is removed late on NTFS
+  exec 5>&-   # the lock is closed first: a file still open is removed late on NTFS
   scratch_remove "$scratch"
 }
 
@@ -43,7 +47,7 @@ scratch_reclaim() {  # scratch_reclaim ROOT: remove marked, unlocked leftovers
       echo "scratch: kept $dir (no marker: not ours)"
       continue
     fi
-    if flock -n "$dir/$SCRATCH_MARKER" true; then
+    if flock -n "$dir/$SCRATCH_LOCK" true; then
       scratch_remove "$dir"
       echo "scratch: reclaimed $dir"
     else
