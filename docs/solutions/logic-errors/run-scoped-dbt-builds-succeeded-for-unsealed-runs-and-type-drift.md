@@ -1,6 +1,7 @@
 ---
 title: Run-scoped dbt builds succeeded for a run that was never sealed and for a column whose type had drifted
 date: 2026-10-12
+last_updated: 2026-10-12
 category: logic-errors
 module: booking-analytics/dbt (run_scoped materialization, assert_sealed)
 problem_type: logic_error
@@ -29,6 +30,12 @@ Every warehouse model in this repo is built per `run_id` by the custom `run_scop
 
 - No error in either case. Both builds exited successfully, and both were visible only by inspecting the tables.
 - The mutation run at review time shows the second case: with the comparison reduced to names only, `test_a_changed_column_fails_the_rebuild_and_keeps_the_rows[mart_fee_daily-ALTER COLUMN net_fee_minor TYPE numeric]` fails because `dbtRunnerResult(success=True ...)` (`docs/evidence/raw/m4/mutation-drift-names-only.txt`, raw evidence). The added-column case still passes under that mutation, which is why a names-only check looked sufficient.
+
+### Recurrence in M5: a published run could be rebuilt
+
+M5 added publication (`ops.publish`, plan KTD59). `assert_sealed` checked only that the run had an `ops.run` row, so `dbt build` for an already published `run_id` still passed the pre-hook. `run_scoped` then deleted and reinserted that run's rows, and readers of the published generation could see its contents change. That broke R29 (a published generation is fixed) and KTD9 ("seal a new run instead"). The M5 review caught it.
+
+Fix: `assert_sealed` also raises `this run is published and cannot be rebuilt; seal a new run instead` when the run is in `ops.publication` (`booking-analytics/dbt/macros/run.sql`). `test_a_published_run_cannot_be_rebuilt` (`tests/analytics/test_metrics.py`) publishes a run, snapshots every published view as `dashboard_reader`, rebuilds, and requires the build to fail with that message and the published rows to be unchanged. Control: removing the check (`docs/evidence/m5.md`, "Must-fix items", item 1). The general point: a guard on a scope has to cover every state that forbids writing to it, not just whether the scope exists.
 
 ## What Didn't Work
 
