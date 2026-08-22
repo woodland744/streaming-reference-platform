@@ -7,6 +7,7 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$repo/docs/evidence/raw"   # gitignored: absent in a fresh clone
 root=$(mktemp -d "$repo/docs/evidence/raw/scratch-test.XXXXXX")
 holder=""
 # the lock holder must be gone (and its file closed) before the removal, on NTFS
