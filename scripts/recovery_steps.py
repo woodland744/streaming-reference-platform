@@ -33,11 +33,8 @@ import psycopg
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
-sys.path.insert(0, str(REPO / "warehouse-runner"))
 
-from database import migrate  # noqa: E402
 from producer import canonical, credentials, scenarios  # noqa: E402
-from runner import core  # noqa: E402
 from stream_scenario import Report, attempted_coordinates, create_db, drop_db, observer  # noqa: E402
 
 REST = "http://flink-jobmanager:8081"
@@ -178,15 +175,27 @@ def manifest_offsets(manifest, partitions=3):
     return {p: 0 for p in range(partitions)}, stop
 
 
+def warehouse():
+    """The runner's core module. Imported on use: only dev mounts the runner code, and the
+    producer container runs this script's other steps (KTD58)."""
+    sys.path.insert(0, str(REPO / "warehouse-runner"))
+    from runner import core
+
+    return core
+
+
 def runner(db):
     """The warehouse runner on the scenario database. The stream is live input (KTD59)."""
-    return core.Runner(f"host={os.environ.get('PGHOST', 'postgres')} dbname={db} user=warehouse_runner "
+    from database import migrate  # dev only, like create_db
+
+    return warehouse().Runner(f"host={os.environ.get('PGHOST', 'postgres')} dbname={db} user=warehouse_runner "
                        f"password={migrate.role_password('warehouse_runner')}", input_mode="live")
 
 
 def mart_boundary(db):
     """Publishes a full run over the ledger as it is (the marts a replay must leave unchanged)
     and returns its run ID, manifest hash and per-table logical checksums."""
+    core = warehouse()
     r = runner(db)
     try:
         run_id, state = r.one_shot("full", rebuild=True)
@@ -204,6 +213,7 @@ def mart_check(db, marts):
     """R11's mart check: a check run over the replayed ledger must seal the baseline's manifest
     and build, table by table, the logical rows recorded for the baseline and still published
     under its run ID. Returns (failures, facts)."""
+    core = warehouse()
     r = runner(db)
     try:
         check_run, state = r.check()

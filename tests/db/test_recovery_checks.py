@@ -234,3 +234,20 @@ def test_outage_evidence(pre, during, message):
     else:
         with pytest.raises(AssertionError, match=message):
             recovery_steps.outage_evidence(pre, during)
+
+
+def test_the_steps_import_with_only_the_producer_containers_mounts(tmp_path):
+    """The producer container mounts the code and data below only (compose.yaml, KTD58) and runs
+    most steps; the runner and migration code are imported on use, in dev."""
+    import shutil
+    import subprocess
+
+    for tree in ("producer", "scenarios", "booking-analytics/fixtures", "contracts"):
+        shutil.copytree(REPO / tree, tmp_path / tree)
+    (tmp_path / "scripts").mkdir()
+    for name in ("stream_scenario.py", "recovery_steps.py"):
+        shutil.copy(REPO / "scripts" / name, tmp_path / "scripts" / name)
+    proc = subprocess.run([sys.executable, "-c", "import recovery_steps; print(recovery_steps.manifest_offsets("
+                           "{'emissions': []})[0])"], cwd=tmp_path / "scripts", capture_output=True, text=True,
+                          env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(tmp_path / "scripts")})
+    assert (proc.returncode, proc.stdout.strip()) == (0, "{0: 0, 1: 0, 2: 0}"), proc.stderr[-2000:]
