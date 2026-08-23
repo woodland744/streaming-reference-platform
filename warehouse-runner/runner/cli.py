@@ -3,7 +3,8 @@
   python -m runner.cli run [--mode full|incremental] [--input fixture|live] [--rebuild]
   python -m runner.cli backfill --from YYYY-MM-DD --to YYYY-MM-DD [--input ...]
   python -m runner.cli tick [--input ...]        one scheduled tick
-  python -m runner.cli schedule [--input ...]    the 60-second fixed-rate schedule (U15)
+  python -m runner.cli schedule [--input ...] [--ticks N]
+                                                 the 60-second fixed-rate schedule (U15); N ticks, or forever
   python -m runner.cli rollback --to RUN_ID [--reason TEXT]
   python -m runner.cli clear-hold [--reason TEXT]
   python -m runner.cli prune --run RUN_ID [--keep N]
@@ -42,6 +43,8 @@ def main(argv=None):
         if name == "run":
             p.add_argument("--mode", choices=("full", "incremental"), default="full")
             p.add_argument("--rebuild", action="store_true")
+        if name == "schedule":
+            p.add_argument("--ticks", type=int, help="stop after N ticks (a bounded run); default forever")
         if name == "backfill":
             p.add_argument("--from", dest="from_", type=date.fromisoformat, required=True)
             p.add_argument("--to", type=date.fromisoformat, required=True)
@@ -69,7 +72,7 @@ def main(argv=None):
             run_id, state = runner.tick()
         elif args.command == "schedule":
             from runner import schedule
-            schedule.Scheduler(runner).forever()
+            schedule.Scheduler(runner).run_ticks(args.ticks)
             return 0
         elif args.command == "rollback":
             runner.rollback(args.to, args.reason)

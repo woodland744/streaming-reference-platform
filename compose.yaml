@@ -161,15 +161,22 @@ services:
     cpus: 0.40
     mem_limit: 512m
     memswap_limit: 512m
-    # M0 placeholder: loads the runner's dependencies and idles. U13 replaces it.
-    command: ["python", "-c", "import signal, dbt.version, psycopg, prometheus_client; signal.pause()"]
+    # The 60-second schedule (U15, KTD62). It mounts only the runner and the dbt project, both
+    # read-only (KTD58); dbt writes its target and logs to a temporary directory per run. The
+    # make targets and the scheduled scenario run its other commands in one-off containers.
+    working_dir: /workspace/warehouse-runner
+    command: ["python", "-m", "runner.cli", "schedule", "--input", "live"]
     environment:
       TZ: UTC
+      HOME: /tmp
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+      SRP_DBNAME: "${SRP_DBNAME:-booking}"
       SRP_WAREHOUSE_RUNNER_PASSWORD: "${SRP_WAREHOUSE_RUNNER_PASSWORD:-warehouse_runner-local}"
     volumes:
+      - ./warehouse-runner:/workspace/warehouse-runner:ro
       - ./booking-analytics/dbt:/workspace/booking-analytics/dbt:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import psycopg"]
+      test: ["CMD", "python", "-c", "import runner.core"]
       interval: 30s
       timeout: 10s
       retries: 3

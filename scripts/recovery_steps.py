@@ -11,6 +11,9 @@
                                           topic (R11); print its offsets
   replay-verify DB ID JOB REPORT          the replay was all no-ops, moved no digest, and a check
                                           run rebuilds the baseline's marts (KTD64)
+  wait-ticks DB N                         wait until the schedule has recorded N ticks
+  schedule-check DB COUNT TICKS REPORT    the live scheduled run (U15): aligned ticks, a full and an
+                                          incremental publication, then no_change and blocked_stale
   check-generated DB SEED COUNT MANIFEST REPORT SAMPLES OUTAGE
                                           outage run (R13): no event lost, loader digests equal,
                                           sink retries and source backpressure seen during the outage
@@ -290,6 +293,84 @@ def replay_verify(db, replay_id, job, report_path, mart_check=mart_check):
     return 1 if failures else 0
 
 
+def wait_ticks(db, want, timeout):
+    deadline, got = time.monotonic() + timeout, 0
+    with observer(db) as conn:
+        while time.monotonic() < deadline:
+            got = conn.execute("SELECT count(*) FROM ops.tick").fetchone()[0]
+            if got >= want:
+                print(f"wait-ticks: {got} ticks (wanted {want})")
+                return 0
+            time.sleep(1)
+    print(f"wait-ticks: timed out with {got}/{want}", file=sys.stderr)
+    return 1
+
+
+def schedule_facts(conn):
+    """What the scheduled run left: every tick with its run's final state and build mode, the
+    pointer and its manifest size, the ledger size and the dashboard's status inputs."""
+    ticks = [dict(zip(("scheduled_at", "outcome", "reason", "run_id", "state", "build_mode"), r)) for r in conn.execute(
+        "SELECT t.scheduled_at, t.outcome, t.reason, t.run_id, l.state, m.build_mode FROM ops.tick t "
+        "LEFT JOIN LATERAL (SELECT state FROM ops.run_event e WHERE e.run_id = t.run_id ORDER BY event_id DESC LIMIT 1) l "
+        "ON true LEFT JOIN ops.run_meta m ON m.run_id = t.run_id ORDER BY t.scheduled_at")]
+    for t in ticks:
+        t["scheduled_at"] = t["scheduled_at"].isoformat()
+    pointer = conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+    status = dict(zip(("run_id", "last_state", "input_mode", "age_s"), conn.execute(
+        "SELECT run_id, last_state, input_mode, extract(epoch FROM clock_timestamp() - source_cutoff)::int "
+        "FROM published.status").fetchone()))
+    return {"ticks": ticks, "pointer": pointer,
+            "pointer_events": conn.execute("SELECT count(*) FROM ops.manifest_ledger WHERE run_id = %s",
+                                           (pointer,)).fetchone()[0],
+            "ledger_events": conn.execute("SELECT count(*) FROM ingest.ledger").fetchone()[0], "status": status}
+
+
+FRESHNESS_S = 120   # the runner's live freshness limit (warehouse-runner/runner/core.py)
+
+
+def judge_schedule(facts, count, n_ticks):
+    """The scheduled run's rules (U15, KTD62); an AssertionError names the first rule broken."""
+    from datetime import datetime
+
+    ticks = facts["ticks"]
+    assert len(ticks) == n_ticks, f"{len(ticks)} ticks recorded, not {n_ticks}"
+    times = [datetime.fromisoformat(t["scheduled_at"]) for t in ticks]
+    assert all(t.second == 0 and t.microsecond == 0 for t in times), f"ticks not minute-aligned: {times}"
+    assert all((b - a).total_seconds() == 60 for a, b in zip(times, times[1:])), "ticks are not 60 s apart"
+    for t in ticks:
+        assert t["outcome"] == "ran" or t["reason"] == "lock_held", f"a tick was skipped for {t['reason']}"
+    states = [t["state"] if t["outcome"] == "ran" else "skipped" for t in ticks]
+    ran = [t for t in ticks if t["outcome"] == "ran"]
+    assert (ran[0]["state"], ran[0]["build_mode"]) == ("published", "full"), "the first tick did not publish a full run"
+    for t in ran:
+        assert t["state"] in ("published", "no_change", "blocked_stale"), f"unexpected state {t['state']}"
+    published = [t for t in ran if t["state"] == "published"]
+    assert any(t["build_mode"] == "incremental" for t in published[1:]), "no incremental run was published"
+    assert states[-1] == "blocked_stale", f"the last tick is {states[-1]}, not blocked_stale"
+    stale = states.index("blocked_stale")
+    later = {s for s in states[stale:]} - {"blocked_stale", "skipped"}
+    assert not later, f"{', '.join(sorted(later))} after blocked_stale: the input age only grows"
+    assert facts["pointer"] == published[-1]["run_id"], \
+        f"the pointer is {facts['pointer']}, not the last published run {published[-1]['run_id']}"
+    assert facts["pointer_events"] == facts["ledger_events"] == count, \
+        (f"the published manifest holds {facts['pointer_events']} events, the ledger {facts['ledger_events']}, "
+         f"the stream {count}")
+    st = facts["status"]
+    assert (st["run_id"], st["input_mode"]) == (facts["pointer"], "live"), f"the status line shows {st}"
+    assert st["last_state"] == "blocked_stale", "the status line shows no blocked run"
+    assert st["age_s"] > FRESHNESS_S, f"the input age {st['age_s']} s is not past the {FRESHNESS_S} s limit"
+    return {"states": states, "pointer": facts["pointer"], "events": count, "age_s": st["age_s"]}
+
+
+def schedule_check(db, count, n_ticks, report_path):
+    report = Report(scenario="scheduled", db=db)
+    with psycopg.connect(dbname=db, autocommit=True) as conn:
+        facts = schedule_facts(conn)
+    report.data["facts"] = facts
+    report.record("schedule", lambda: judge_schedule(facts, count, n_ticks))
+    return report.write(report_path)
+
+
 def coordinates(rows):
     return {(r["partition"], r["offset"]) for r in rows}
 
@@ -476,6 +557,15 @@ def main(argv=None):
     p = sub.add_parser("replay-verify")
     for a in ("db", "replay_id", "job", "report"):
         p.add_argument(a)
+    p = sub.add_parser("wait-ticks")
+    p.add_argument("db")
+    p.add_argument("n", type=int)
+    p.add_argument("--timeout", type=float, default=180)
+    p = sub.add_parser("schedule-check")
+    p.add_argument("db")
+    p.add_argument("count", type=int)
+    p.add_argument("ticks", type=int)
+    p.add_argument("report")
     p = sub.add_parser("check-generated")
     p.add_argument("db")
     p.add_argument("seed", type=int)
@@ -509,6 +599,10 @@ def main(argv=None):
         return 0
     if args.command == "replay-verify":
         return replay_verify(args.db, args.replay_id, args.job, args.report)
+    if args.command == "wait-ticks":
+        return wait_ticks(args.db, args.n, args.timeout)
+    if args.command == "schedule-check":
+        return schedule_check(args.db, args.count, args.ticks, args.report)
     return check_generated(args.db, args.seed, args.count, args.manifest, args.report, args.samples, args.outage)
 
 

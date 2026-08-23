@@ -3,8 +3,9 @@
 # and Flink into a database of its own and checks it against the oracle and against a loader run
 # of the same input. Container lifecycle steps (stopping the JobManager or PostgreSQL) run here;
 # every check runs in a container. Each step is one tools container at a time, except the outage
-# run's metric sampler, which runs beside the producer (two 0.2-CPU containers, within the dev
-# allowance run_exclusive counts). Run it under scripts/run_exclusive.sh (make scenario).
+# run's metric sampler, which runs beside the producer (two 0.2-CPU containers), and the scheduled
+# run's warehouse-runner (0.4 CPU, 512 MiB) beside the producer; both stay within the dev
+# allowance run_exclusive counts. Run it under scripts/run_exclusive.sh (make scenario).
 # Usage: bash scripts/scenario.sh SCENARIO      FAULT=off runs the crash scenario without its fault
 #                                               (the negative control).
 set -euo pipefail
@@ -23,12 +24,19 @@ case "$scenario" in
   jobmanager-restart) kind=jobmanager ;;
   replay) kind=replay ;;
   db-outage) kind=outage ;;
+  scheduled) kind=scheduled ;;
   *) echo "scenario $scenario: not runnable on the stream" >&2; exit 2 ;;
 esac
 # The outage run uses seeded generated volume, enough for the sink's backpressure to reach the source.
 OUTAGE_SEED=11
 OUTAGE_COUNT=3000
 OUTAGE_BEFORE=500
+# The live scheduled run (U15): a short generated stream in two segments under the 60-second
+# schedule; the second segment is produced once the first tick has sealed its manifest.
+SCHEDULED_SEED=7
+SCHEDULED_COUNT=400
+SCHEDULED_FIRST=200
+SCHEDULED_TICKS=6
 
 run="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 label=$scenario
@@ -72,6 +80,7 @@ jobs=()
 topic_created=0
 postgres_stopped=0
 sampler=""
+scheduler=""
 
 # Cancel every running job of this run: by JobID when known, otherwise by name in `flink list`.
 cancel_job() {
@@ -89,10 +98,12 @@ cancel_job() {
 cleanup() {
   status=$?
   # An interrupted outage run must not leave PostgreSQL down or its sampler running.
-  if [ -n "$sampler" ] && kill -0 "$sampler" 2> /dev/null; then
-    kill "$sampler" 2> /dev/null || true
-    wait "$sampler" 2> /dev/null || true
-  fi
+  for pid in "$sampler" "$scheduler"; do
+    if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
+      kill "$pid" 2> /dev/null || true
+      wait "$pid" 2> /dev/null || true
+    fi
+  done
   if [ "$postgres_stopped" = 1 ]; then
     compose --profile core up -d --wait --wait-timeout 300 postgres >> "$out/postgres-start.log" 2>&1 || status=1
     echo "scenario $label: restarted PostgreSQL after an interrupted outage; its baseline was not accepted" >&2
@@ -158,7 +169,7 @@ dev python scripts/stream_scenario.py create-db "$db" "$run" > "$out/create-db.l
 producer python scripts/stream_scenario.py ensure-topic "$topic" > "$out/topic.log" 2>&1
 topic_created=1
 
-if [ "$kind" = outage ]; then
+if [ "$kind" = outage ] || [ "$kind" = scheduled ]; then
   args=$(default_args)
   # shellcheck disable=SC2086
   submit submit.log --group "$group" $args
@@ -289,6 +300,27 @@ case "$kind" in
     dev python scripts/recovery_steps.py check-generated "$db" "$OUTAGE_SEED" "$OUTAGE_COUNT" \
       "$out/emission-manifest.json" "$out/report.json" "$out/metric-samples.jsonl" "$out/outage.json" \
       > "$out/check.log" 2>&1 ;;
+
+  scheduled)
+    # A live scheduled run (U15, KTD62): the warehouse-runner service's schedule over the stream.
+    # The first tick publishes the first segment in full; the second segment then flows in, a
+    # later tick publishes it incrementally, and once input stops the ticks go no_change and
+    # then blocked_stale.
+    produce manifest-1.json --generated "$SCHEDULED_SEED" "$SCHEDULED_COUNT" --to-index "$SCHEDULED_FIRST"
+    steps wait-count "$db" "$SCHEDULED_FIRST" > "$out/wait-1.log" 2>&1
+    compose run --rm --no-deps -e SRP_DBNAME="$db" warehouse-runner sh -c "$measured" sh \
+      python -m runner.cli schedule --input live --ticks "$SCHEDULED_TICKS" > "$out/schedule.log" 2>&1 &
+    scheduler=$!
+    steps wait-ticks "$db" 1 --timeout 180 > "$out/wait-tick.log" 2>&1
+    produce manifest-2.json --generated "$SCHEDULED_SEED" "$SCHEDULED_COUNT" --from-index "$SCHEDULED_FIRST"
+    steps wait-count "$db" "$SCHEDULED_COUNT" > "$out/wait-2.log" 2>&1
+    wait "$scheduler"
+    scheduler=""
+    cancel_job
+    dev python scripts/recovery_steps.py merge-manifests "$out/emission-manifest.json" "$out/manifest-1.json" \
+      "$out/manifest-2.json" > "$out/merge.log" 2>&1
+    dev python scripts/recovery_steps.py schedule-check "$db" "$SCHEDULED_COUNT" "$SCHEDULED_TICKS" \
+      "$out/report.json" > "$out/check.log" 2>&1 ;;
 esac
 outcome=$(sed -n 's/^  "status": "\(.*\)",*$/\1/p' "$out/report.json" | tail -n 1)
 echo "scenario $label: $outcome"

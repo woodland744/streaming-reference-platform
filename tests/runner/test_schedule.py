@@ -114,3 +114,26 @@ def test_late_events_reconcile_once_published_and_a_rejected_one_never_pends(db,
         mart = su.execute("SELECT sum(active_booking_value_minor) FROM published.mart_booking_daily WHERE run_id = %s",
                           (run_id,)).fetchone()[0]
     assert lb1 == (2, 11500) and mart >= 11500
+
+
+def test_the_schedule_command_runs_its_bounded_ticks(db, monkeypatch, capsys):
+    """`python -m runner.cli schedule --ticks 2` (the compose service and the scheduled scenario):
+    two ticks, each recorded, then exit 0. Ticks fall due at once here (next_tick and the sleep
+    patched), and without input the live runs are blocked_stale."""
+    from runner import cli
+
+    made = cli.runner_from_env
+
+    def no_sleep(input_mode):
+        r = made(input_mode)
+        r.sleep = lambda s: None
+        return r
+
+    monkeypatch.setenv("SRP_DBNAME", db.name)
+    monkeypatch.setattr(cli, "runner_from_env", no_sleep)
+    monkeypatch.setattr(schedule.Scheduler, "next_tick", lambda self, after: after)
+    assert cli.main(["schedule", "--ticks", "2"]) == 0
+    with db.connect() as su:
+        ticks = su.execute("SELECT outcome, run_id FROM ops.tick ORDER BY tick_id").fetchall()
+    assert [o for o, _ in ticks] == ["ran", "ran"]
+    assert [states(db, r)[-1] for _, r in ticks] == [("blocked_stale", None)] * 2

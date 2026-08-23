@@ -184,5 +184,18 @@ analytics-oracle-steps: stop-extras up-core facts
 		python -m pytest -v tests/analytics tests/db/test_manifest.py
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) CHECKS="--check analytics-oracle=passed"
 
-dbt-build test-dashboard slo-run demo verify analytics-demo warehouse-run warehouse-backfill benchmark-query:
+# M6 (U13-U15): one warehouse run, or a backfill over [FROM, TO) (UTC dates), against the running
+# stack's booking database, in a one-off warehouse-runner container (make up first). The runner
+# waits up to 120 s for the writer lock, then records a skip (exit 3). INPUT=fixture for a closed input.
+INPUT ?= live
+warehouse-run:
+	$(EXCLUSIVE) --starts warehouse-runner warehouse-run -- \
+		$(COMPOSE) run --rm --no-deps warehouse-runner python -m runner.cli run --input $(INPUT)
+
+warehouse-backfill:
+	@[ -n "$(FROM)" ] && [ -n "$(TO)" ] || { echo "usage: make warehouse-backfill FROM=YYYY-MM-DD TO=YYYY-MM-DD" >&2; exit 2; }
+	$(EXCLUSIVE) --starts warehouse-runner warehouse-backfill -- \
+		$(COMPOSE) run --rm --no-deps warehouse-runner python -m runner.cli backfill --from $(FROM) --to $(TO) --input $(INPUT)
+
+dbt-build test-dashboard slo-run demo verify analytics-demo benchmark-query:
 	$(NOT_YET)
