@@ -106,7 +106,7 @@ def seed_replay(db, outcomes):
         digests = conn.execute(recovery_steps.DIGESTS).fetchone()
         conn.execute("INSERT INTO ops.replay (replay_id, topic, start_offsets, stop_offsets, contract_version, "
                      "input_manifest, expected_boundary) VALUES ('r1', 't', '{\"0\": 0}', '{\"0\": 3}', 1, %s, %s)",
-                     ("0" * 64, json.dumps(dict(zip(("ledger", "rejection", "state"), digests)))))
+                     ("0" * 64, json.dumps({**dict(zip(("ledger", "rejection", "state"), digests)), "marts": {}})))
         for i, outcome in enumerate(outcomes):
             attempts(conn, "replay-job", 0, outcome, [i])
 
@@ -126,7 +126,9 @@ def test_replay_verify(db, tmp_path, outcomes, move_digest, failure):
         with db.connect("loader") as conn:
             load.load_emissions(conn, scenarios.load("uncancel")["emissions"][:1])
     report = tmp_path / "replay.json"
-    status = recovery_steps.replay_verify(db.name, "r1", "replay-job", str(report))
+    # the ledger and state branches; the mart check has its own tests (tests/runner/test_check.py)
+    status = recovery_steps.replay_verify(db.name, "r1", "replay-job", str(report),
+                                          mart_check=lambda db_name, marts: ([], {"stub": True}))
     result = json.loads(report.read_bytes())
     with db.connect() as conn:
         completed = conn.execute("SELECT completed_at IS NOT NULL FROM ops.replay").fetchone()[0]

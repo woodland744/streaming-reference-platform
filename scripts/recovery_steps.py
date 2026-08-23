@@ -7,8 +7,10 @@
   wait-checkpoint JOB                     wait for a checkpoint triggered after now; print its facts
   wait-job JOB STATE                      wait until the job reaches STATE (e.g. FINISHED)
   sample-metrics JOB SECONDS              print sink retries and source backpressure every 2 s (JSON lines)
-  replay-record DB TOPIC MANIFEST ID      record a full replay of the topic (R11); print its offsets
-  replay-verify DB ID JOB REPORT          the replay was all no-ops and moved no digest
+  replay-record DB TOPIC MANIFEST ID      publish the mart baseline and record a full replay of the
+                                          topic (R11); print its offsets
+  replay-verify DB ID JOB REPORT          the replay was all no-ops, moved no digest, and a check
+                                          run rebuilds the baseline's marts (KTD64)
   check-generated DB SEED COUNT MANIFEST REPORT SAMPLES OUTAGE
                                           outage run (R13): no event lost, loader digests equal,
                                           sink retries and source backpressure seen during the outage
@@ -19,6 +21,7 @@ recovery_checks() holds the per-scenario recovery assertions that stream_scenari
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -30,8 +33,11 @@ import psycopg
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO / "warehouse-runner"))
 
+from database import migrate  # noqa: E402
 from producer import canonical, credentials, scenarios  # noqa: E402
+from runner import core  # noqa: E402
 from stream_scenario import Report, attempted_coordinates, create_db, drop_db, observer  # noqa: E402
 
 REST = "http://flink-jobmanager:8081"
@@ -172,13 +178,63 @@ def manifest_offsets(manifest, partitions=3):
     return {p: 0 for p in range(partitions)}, stop
 
 
+def runner(db):
+    """The warehouse runner on the scenario database. The stream is live input (KTD59)."""
+    return core.Runner(f"host={os.environ.get('PGHOST', 'postgres')} dbname={db} user=warehouse_runner "
+                       f"password={migrate.role_password('warehouse_runner')}", input_mode="live")
+
+
+def mart_boundary(db):
+    """Publishes a full run over the ledger as it is (the marts a replay must leave unchanged)
+    and returns its run ID, manifest hash and per-table logical checksums."""
+    r = runner(db)
+    try:
+        run_id, state = r.one_shot("full", rebuild=True)
+    finally:
+        r.close()
+    if state != "published":
+        raise SystemExit(f"replay-record: the mart baseline run {run_id} ended {state}")
+    with psycopg.connect(dbname=db, autocommit=True) as conn:
+        digest = conn.execute("SELECT manifest_hash FROM ops.run WHERE run_id = %s", (run_id,)).fetchone()[0]
+        tables = {t: core.checksum(rows) for t, rows in core.logical_output(conn, run_id).items()}
+    return {"run_id": run_id, "manifest_hash": digest, "tables": tables}
+
+
+def mart_check(db, marts):
+    """R11's mart check: a check run over the replayed ledger must seal the baseline's manifest
+    and build, table by table, the logical rows recorded for the baseline and still published
+    under its run ID. Returns (failures, facts)."""
+    r = runner(db)
+    try:
+        check_run, state = r.check()
+    finally:
+        r.close()
+    if state != "checked":
+        return [f"the check run ended {state}"], {"base_run": marts["run_id"], "check_run": check_run}
+    with psycopg.connect(dbname=db, autocommit=True) as conn:
+        digest = conn.execute("SELECT manifest_hash FROM ops.run WHERE run_id = %s", (check_run,)).fetchone()[0]
+        built = core.logical_output(conn, check_run)
+        published = core.logical_output(conn, marts["run_id"])
+    tables = {t: {"rows": len(rows), "checksum": core.checksum(rows)} for t, rows in built.items()}
+    differ = sorted(t for t in set(built) | set(published) | set(marts["tables"])
+                    if built.get(t) != published.get(t) or tables.get(t, {}).get("checksum") != marts["tables"].get(t))
+    failures = []
+    if digest != marts["manifest_hash"]:
+        failures.append("the check run's manifest is not the baseline's")
+    if differ:
+        failures.append(f"marts differ from the baseline in: {', '.join(differ)}")
+    return failures, {"base_run": marts["run_id"], "check_run": check_run, "tables": tables, "differ": differ}
+
+
 def replay_record(db, topic, manifest_path, replay_id):
-    """Records the replay (R11): range, contract version, input manifest and the digests the
-    ledger, rejections and state must still have afterwards."""
+    """Records the replay (R11): range, contract version, input manifest and the boundary the
+    ledger, rejections, state and marts must still have afterwards."""
     raw = Path(manifest_path).read_bytes()
     start, stop = manifest_offsets(canonical.parse(raw, canonical.MAX_FILE_BYTES))
+    marts = mart_boundary(db)
     with psycopg.connect(dbname=db, autocommit=True) as conn:
         boundary = dict(zip(("ledger", "rejection", "state"), conn.execute(DIGESTS).fetchone()))
+        boundary["marts"] = marts
         conn.execute(
             "INSERT INTO ops.replay (replay_id, topic, start_offsets, stop_offsets, contract_version, input_manifest, "
             "expected_boundary) VALUES (%s, %s, %s::jsonb, %s::jsonb, 1, %s, %s::jsonb)",
@@ -191,11 +247,13 @@ def replay_record(db, topic, manifest_path, replay_id):
     print(f"--start-offsets {spec(start)} --stop-offsets {spec(stop)}")
 
 
-def replay_verify(db, replay_id, job, report_path):
-    """Marks the replay complete only if it re-applied every record as a no-op and no digest moved."""
+def replay_verify(db, replay_id, job, report_path, mart_check=mart_check):
+    """Marks the replay complete only if it re-applied every record as a no-op, no digest moved,
+    and the mart check passed (R11)."""
     with psycopg.connect(dbname=db, autocommit=True) as conn:
         boundary, stop = conn.execute("SELECT expected_boundary, stop_offsets FROM ops.replay WHERE replay_id = %s",
                                       (replay_id,)).fetchone()
+        marts = boundary.pop("marts", None)
         now = dict(zip(("ledger", "rejection", "state"), conn.execute(DIGESTS).fetchone()))
         outcomes = dict(conn.execute("SELECT outcome, count(*) FROM ingest.ingest_attempt WHERE job_id = %s "
                                      "GROUP BY outcome", (job,)).fetchall())
@@ -207,8 +265,14 @@ def replay_verify(db, replay_id, job, report_path):
             failures.append(f"replay attempts were not all no-ops: {outcomes}")
         if sum(outcomes.values()) != records:
             failures.append(f"replay made {sum(outcomes.values())} attempts for {records} records")
+        mart_facts = None
+        if marts is None:
+            failures.append("the replay record has no mart baseline")
+        else:
+            mart_failures, mart_facts = mart_check(db, marts)
+            failures += mart_failures
         outcome = {"status": "failed" if failures else "passed", "failures": failures, "attempts": outcomes,
-                   "records": records, "digests": now, "replay_job": job}
+                   "records": records, "digests": now, "marts": mart_facts, "replay_job": job}
         conn.execute("UPDATE ops.replay SET completed_at = CASE WHEN %s THEN clock_timestamp() END, "
                      "outcome = %s::jsonb WHERE replay_id = %s", (not failures, json.dumps(outcome), replay_id))
     Path(report_path).write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")

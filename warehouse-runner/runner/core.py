@@ -6,12 +6,14 @@ attempt per stage, up to three for transient database errors), validates, and pu
 compare-and-swap of ops.publish. Every outcome is recorded: a tick that starts no run as an
 ops.tick row (skipped: lock_held or held), a run's states as ops.run_event rows (running,
 no_change, blocked_stale, blocked_unresolved, failed with a category, superseded, published,
-rolled_back), and every finished stage attempt as an ops.stage row.
+rolled_back, and checked for a build-only check run), and every finished stage attempt as an
+ops.stage row.
 
 Tests drive the runner in process and inject faults through `hooks` (stage name -> callable run
 before each attempt of that stage) and the clock through `now`.
 """
 
+import hashlib
 import json
 import os
 import secrets
@@ -62,6 +64,25 @@ def classify(exc):
     """transient for SQLSTATE classes 08, 40001, 40P01, 57P0x (KTD10), else contract."""
     code = getattr(getattr(exc, "diag", None), "sqlstate", None) or getattr(exc, "sqlstate", None) or ""
     return "transient" if code.startswith(TRANSIENT_SQLSTATE_CLASSES) else "contract"
+
+
+def logical_output(conn, run_id):
+    """Every run-scoped warehouse table's rows for run_id, without run_id, as sorted JSON: the
+    logical output of R33, execution metadata excluded (KTD61)."""
+    tables = [t for (t,) in conn.execute(
+        "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t "
+        "USING (table_schema, table_name) WHERE c.table_schema = 'wh' AND c.column_name = 'run_id' "
+        "AND t.table_type = 'BASE TABLE' AND c.table_name NOT IN ('affected', 'affected_group') ORDER BY 1")]
+    out = {}
+    for table in tables:
+        rows = conn.execute(psycopg.sql.SQL("SELECT to_jsonb(t) - 'run_id' FROM wh.{} t WHERE run_id = %s").format(
+            psycopg.sql.Identifier(table)), (run_id,)).fetchall()
+        out[table] = sorted(json.dumps(r, sort_keys=True) for (r,) in rows)
+    return out
+
+
+def checksum(rows):
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
 
 def new_run_id(kind):
@@ -214,15 +235,18 @@ class Runner:
         if conn.execute("SELECT count(*) FROM wh.unresolved_keys WHERE run_id = %s", (run_id,)).fetchone()[0]:
             raise Abort("blocked_unresolved", detail="unresolved keys in a fixture run")
 
-    def run(self, build_mode="full", interval=None, run_id=None, scheduled_at=None, rebuild=False):
+    def run(self, build_mode="full", interval=None, run_id=None, scheduled_at=None, rebuild=False, publish=True):
         """One run under the lock (the caller holds it). Returns (run_id, final state). rebuild
-        builds even when the manifest equals the base's (an operator's full rebuild)."""
+        builds even when the manifest equals the base's (an operator's full rebuild). Without
+        publish it is a check run (KTD64): it builds and validates, skips the freshness gate and
+        the no_change comparison, which only gate publication, and ends checked."""
         deadline = time.monotonic() + WALL_CLOCK_S
         with self.connect() as conn:
             base = conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
             if build_mode != "full" and base is None:
                 raise ValueError(f"a {build_mode} run needs a published base")
-            run_id = run_id or new_run_id(build_mode if build_mode != "full" else self.input_mode)
+            run_id = run_id or new_run_id(("check" if not publish else build_mode if build_mode != "full"
+                                            else self.input_mode))
             started = self.now()
             digest = self.seal(conn, run_id, build_mode, base, interval)
             conn.execute("INSERT INTO ops.stage (run_id, stage, attempt, started_at, ended_at, status, input_hash) "
@@ -230,9 +254,10 @@ class Runner:
             if scheduled_at is not None:
                 self.record_tick(conn, scheduled_at, "ran", run_id=run_id)
             try:
-                if self.input_mode == "live" and build_mode != "backfill" and not self.fresh(conn):
+                gated = publish and build_mode != "backfill"
+                if gated and self.input_mode == "live" and not self.fresh(conn):
                     raise Abort("blocked_stale", detail=f"no event accepted in the last {FRESHNESS_S} s")
-                if not rebuild and build_mode != "backfill" and base is not None and conn.execute(
+                if gated and not rebuild and base is not None and conn.execute(
                         "SELECT manifest_hash FROM ops.run WHERE run_id = %s", (base,)).fetchone()[0] == digest:
                     raise Abort("no_change", detail=f"the manifest equals {base}'s")
                 dbt_base = base if build_mode != "full" else None
@@ -241,6 +266,9 @@ class Runner:
                 self.stage(conn, run_id, "marts", digest,
                            lambda: self.dbt(run_id, MARTS, dbt_base, build_mode, interval, deadline))
                 self.stage(conn, run_id, "validate", digest, lambda: self.validate(conn, run_id))
+                if not publish:
+                    self.record_state(conn, run_id, "checked")
+                    return run_id, "checked"
                 published = self.stage(conn, run_id, "publish", digest, lambda: conn.execute(
                     "SELECT ops.publish(%s, %s)", (run_id, base)).fetchone()[0])
                 if not published:
@@ -281,6 +309,19 @@ class Runner:
                 return None, "skipped"
         try:
             return self.run(build_mode, interval, rebuild=rebuild)
+        finally:
+            self.release()
+
+    def check(self, wait_s=LOCK_WAIT_S):
+        """A full build of the current ledger that publishes nothing (KTD64); the replay record's
+        mart check compares its logical output with the published baseline. A held publication
+        does not stop it."""
+        with self.connect() as conn:
+            if not self.acquire(wait_s):
+                self.record_tick(conn, self.now(), "skipped", "lock_held")
+                return None, "skipped"
+        try:
+            return self.run("full", rebuild=True, publish=False)
         finally:
             self.release()
 

@@ -9,7 +9,7 @@ from loader import load
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "warehouse-runner"))
-from runner import core  # noqa: E402,F401
+from runner import core  # noqa: E402
 
 
 def dsn(db):
@@ -34,25 +34,12 @@ def states(db, run_id):
 
 
 def logical(db, run_id):
-    """Every run-scoped warehouse table's rows for run_id, without run_id, as sorted JSON (the
-    logical output of R33, execution metadata excluded)."""
-    import json
-    out = {}
     with db.connect() as su:
-        tables = [t for (t,) in su.execute(
-            "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t "
-            "USING (table_schema, table_name) WHERE c.table_schema = 'wh' AND c.column_name = 'run_id' "
-            "AND t.table_type = 'BASE TABLE' AND c.table_name NOT IN ('affected', 'affected_group') ORDER BY 1")]
-        for table in tables:
-            rows = su.execute(f"SELECT to_jsonb(t) - 'run_id' FROM wh.{table} t WHERE run_id = %s", (run_id,)).fetchall()
-            out[table] = sorted(json.dumps(r, sort_keys=True) for (r,) in rows)
-    return out
+        return core.logical_output(su, run_id)
 
 
 def checksum(rows):
-    import hashlib
-    import json
-    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    return core.checksum(rows)
 
 
 def batches(name):
