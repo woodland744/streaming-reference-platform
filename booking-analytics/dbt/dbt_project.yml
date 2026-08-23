@@ -24,6 +24,10 @@ models:
 
 vars:
   run_id: ""
+  base_run_id: ""
+  build_mode: full
+  interval_from: ""
+  interval_to: ""
 
 flags:
   send_anonymous_usage_stats: false

@@ -8,6 +8,7 @@
 --     region (KTD53);
 --   - otherwise reversals of one parent are taken in commit order, and one that would take the
 --     reversed total past the earned amount is rejected over_reversal.
+{% set computed %}
 with recursive entries as (
   select * from {{ this_run(ref('stg_fee_entry')) }} as f
 ), firsts as (
@@ -57,3 +58,5 @@ from entries as e
 left join kept as k using (load_seq)
 left join reversals as rv using (load_seq)
 left join running as run using (load_seq)
+{% endset %}
+{{ carry_forward(computed, 'fee', "load_seq") }}

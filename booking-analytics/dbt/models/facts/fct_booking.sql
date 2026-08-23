@@ -1,6 +1,7 @@
 -- One row per booking: its highest ledger revision within the manifest (KTD9; tombstones keep
 -- status deleted), joined to the customer and property versions valid at booked_at (R17). A
 -- missing version gives the unknown member and an unresolved key (R18).
+{% set computed %}
 with latest as (
   select distinct on (booking_id) *
   from {{ this_run(ref('stg_ledger')) }} as l
@@ -18,3 +19,5 @@ left join {{ this_run(ref('dim_customer_history')) }} as c
   on c.natural_key = b.customer_id and c.valid_from <= b.booked_at and b.booked_at < c.valid_to
 left join {{ this_run(ref('dim_property_history')) }} as p
   on p.natural_key = b.property_id and p.valid_from <= b.booked_at and b.booked_at < p.valid_to
+{% endset %}
+{{ carry_forward(computed, 'booking', "booking_id") }}

@@ -34,25 +34,30 @@ def content_hash(entry):
     return canonical.sha256_hex(canonical.canonical_bytes({k: v for k, v in entry.items() if k != "phase"}))
 
 
+def append_source(conn, revisions, entries):
+    """Append dimension revisions and fee entries, in the order given (source commit order). An
+    identical re-load is a no-op."""
+    for d in revisions:
+        conn.execute(
+            "INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
+            "recorded_at, attributes, content_hash) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s) "
+            "ON CONFLICT (dimension_name, natural_key, revision, content_hash) DO NOTHING",
+            (d["dimension_name"], d["natural_key"], d["revision"], d["valid_from"], d["recorded_at"],
+             json.dumps(d["attributes"]), content_hash(d)))
+    for f in entries:
+        conn.execute(
+            "INSERT INTO source.fee_entry (fee_entry_id, booking_id, property_id, entry_type, fee_minor, "
+            "currency, effective_at, reversed_entry_id, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (fee_entry_id, content_hash) DO NOTHING",
+            (f["fee_entry_id"], f["booking_id"], f["property_id"], f["entry_type"], f["fee_minor"],
+             f["currency"], f["effective_at"], f["reversed_entry_id"], content_hash(f)))
+
+
 def load_source(conn, name, phase):
     """Append the scenario's dimension revisions and fee entries for one phase, in file order
     (source commit order). An identical re-load is a no-op."""
-    for d in scenarios.load_analytics(name, "dimensions")["revisions"]:
-        if d["phase"] == phase:
-            conn.execute(
-                "INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
-                "recorded_at, attributes, content_hash) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s) "
-                "ON CONFLICT (dimension_name, natural_key, revision, content_hash) DO NOTHING",
-                (d["dimension_name"], d["natural_key"], d["revision"], d["valid_from"], d["recorded_at"],
-                 json.dumps(d["attributes"]), content_hash(d)))
-    for f in scenarios.load_analytics(name, "fees")["entries"]:
-        if f["phase"] == phase:
-            conn.execute(
-                "INSERT INTO source.fee_entry (fee_entry_id, booking_id, property_id, entry_type, fee_minor, "
-                "currency, effective_at, reversed_entry_id, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                "ON CONFLICT (fee_entry_id, content_hash) DO NOTHING",
-                (f["fee_entry_id"], f["booking_id"], f["property_id"], f["entry_type"], f["fee_minor"],
-                 f["currency"], f["effective_at"], f["reversed_entry_id"], content_hash(f)))
+    append_source(conn, [d for d in scenarios.load_analytics(name, "dimensions")["revisions"] if d["phase"] == phase],
+                  [f for f in scenarios.load_analytics(name, "fees")["entries"] if f["phase"] == phase])
 
 
 def load_emissions(conn, emissions):
