@@ -64,7 +64,9 @@ def _logged_sql(conn, name, run_id, f, **extra):
 
 
 def published_run():
-    return metrics.published_run(connection())
+    """The one read of the pointer per script run, with its status line (status.py, U15)."""
+    import status
+    return status.status(connection())
 
 
 @st.cache_data(show_spinner=False, ttl=300)

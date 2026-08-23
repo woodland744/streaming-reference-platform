@@ -13,6 +13,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import status  # noqa: E402
 import views  # noqa: E402
 from metrics import Filter, display  # noqa: E402
 
@@ -33,8 +34,7 @@ if run is None:
     st.warning("No published generation yet: there is nothing to show until a run is published.")
     st.stop()
 run_id = run["run_id"]
-st.caption(f"Run {run_id} · status published · published at {run['published_at']:%Y-%m-%d %H:%M:%S} UTC · "
-           f"source cutoff {run['source_cutoff']:%Y-%m-%d %H:%M:%S} UTC")
+st.caption(status.line(run))
 
 exponents = views.currencies()
 regions, first, last = views.regions_and_dates(run_id)

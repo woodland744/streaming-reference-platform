@@ -80,7 +80,8 @@ FUNCTIONS = {"ingest.apply_event(bytea,text,text,jsonb,text,integer,bigint)": {"
              "ingest.canonical_v1(jsonb,text[])": set(),
              "ingest.stamp_attempt()": set(),
              "ops.seal_manifest(text,text)": {"warehouse_runner"},
-             "ops.publish(text,text)": {"warehouse_runner"}}
+             "ops.publish(text,text)": {"warehouse_runner"},
+             "ops.seal_manifest_copy(text,text)": {"warehouse_runner"}}
 
 
 def test_table_grant_matrix_is_exactly_the_plan(db):
@@ -131,7 +132,7 @@ def test_security_definer_paths_hold_no_writable_schema(db):
             "SELECT n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
             "WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')").fetchall()}
         assert definers == {"ingest.apply_event", "ingest.reject_contract", "ingest.digests", "ops.seal_manifest",
-                            "ops.publish"}
+                            "ops.publish", "ops.seal_manifest_copy"}
         assert definer_path_problems(su) == []
         # control: a login role that can create in a schema on a definer's path is reported
         su.execute("GRANT CREATE ON SCHEMA ingest TO loader")
