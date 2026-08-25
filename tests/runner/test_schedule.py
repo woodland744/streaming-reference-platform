@@ -109,11 +109,15 @@ def test_late_events_reconcile_once_published_and_a_rejected_one_never_pends(db,
     assert state == "published"
     assert reconciliation() == {"lt-late1": "reconciled", "lt-late2": "rejected"}
     with db.connect() as su:
-        lb1 = su.execute("SELECT booking_version, amount_minor FROM wh.fct_booking WHERE run_id = %s AND booking_id = 'LB1'",
-                         (run_id,)).fetchone()
+        lb1 = su.execute("SELECT booking_version, amount_minor, status FROM wh.fct_booking WHERE run_id = %s "
+                         "AND booking_id = 'LB1'", (run_id,)).fetchone()
+        confirmed = su.execute("SELECT sum(amount_minor) FROM wh.fct_booking WHERE run_id = %s AND status = 'confirmed'",
+                               (run_id,)).fetchone()[0]
         mart = su.execute("SELECT sum(active_booking_value_minor) FROM published.mart_booking_daily WHERE run_id = %s",
                           (run_id,)).fetchone()[0]
-    assert lb1 == (2, 11500) and mart >= 11500
+    # the late version of LB1 is the confirmed fact, and the published mart is exactly the run's
+    # confirmed facts, LB1's 11500 included
+    assert lb1 == (2, 11500, "confirmed") and mart == confirmed
 
 
 def test_the_schedule_command_runs_its_bounded_ticks(db, monkeypatch, capsys):
