@@ -23,7 +23,7 @@ NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
 	evidence-header ci ci-steps lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario \
-	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps analytics-oracle analytics-oracle-steps \
+	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-controls m6-controls-steps m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
 	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
@@ -181,12 +181,25 @@ m6-evidence-steps: stop-extras up-core facts
 	$(EXCLUSIVE) m6-suites -- $(DEV) env SRP_M6_DIR=docs/evidence/raw/m6/suites-$(STAMP) python -m pytest -v \
 		tests/runner tests/db/test_schedule_check.py tests/db/test_recovery_checks.py tests/db/test_roles.py tests/dashboard
 	$(EXCLUSIVE) m6-timing -- $(DEV) bash scripts/m6_repeat.sh $(M6_RUNS) docs/evidence/raw/m6/timing-$(STAMP)
-	$(EXCLUSIVE) m6-controls -- bash scripts/m6_controls.sh
-	$(EXCLUSIVE) m6-targets -- bash scripts/m6_targets.sh
+	$(MAKE) m6-controls-steps
+	$(MAKE) m6-targets-steps
 	$(MAKE) scenario-steps SCENARIO=replay
 	$(MAKE) scenario-steps SCENARIO=scheduled
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
 		CHECKS="--check m6-suites=passed --check m6-timing=passed --check m6-controls=passed --check m6-targets=passed --check scenario-replay=passed --check scenario-scheduled=passed"
+
+# Each part on its own, in a run project of its own.
+m6-controls:
+	$(RUN_PROJECT) m6 m6-controls-steps
+
+m6-controls-steps: stop-extras up-core
+	$(EXCLUSIVE) m6-controls -- bash scripts/m6_controls.sh
+
+m6-targets:
+	$(RUN_PROJECT) m6 m6-targets-steps
+
+m6-targets-steps: stop-extras up-core
+	$(EXCLUSIVE) m6-targets -- bash scripts/m6_targets.sh
 
 # Both sets in one run project, then an evidence header naming it.
 scenarios-evidence:
