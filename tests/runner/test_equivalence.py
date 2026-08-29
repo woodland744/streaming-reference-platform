@@ -2,10 +2,11 @@
 in-process retry of its marts stage), a full rebuild and a backfill over the whole span give
 identical logical outputs, for every analytics scenario split into two ingestion batches. The
 base is published in live mode, so a first batch with unresolved fees, staged reversals or
-unknown members still publishes (the live-mode equivalence of U14). Checksums per mode are kept
-as M6 evidence."""
+unknown members still publishes. The plan's live-mode case (an unresolved fee and a staged
+reversal resolved by the next batch) has its own test. Checksums per mode are kept as M6 evidence."""
 
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -15,11 +16,11 @@ from tests.runner.conftest import EVIDENCE
 from tests.runner.support import batches, checksum, core, load_batch, logical, pointer
 
 
-@pytest.mark.parametrize("name", ANALYTICS)
-def test_incremental_retry_full_and_backfill_agree(db, make_runner, name):
-    first, second = batches(name)
+def equivalence(db, runner, name, first, second):
+    """Publish `first` in full, load `second`, then build it incrementally (with a transient
+    failure of the marts stage), as a full rebuild and as a backfill over the whole span; every
+    mode must give the same logical output. Returns the base run and the full rebuild's output."""
     load_batch(db, first)
-    runner = make_runner(input_mode="live", sleep=lambda s: None)
     base, state = runner.one_shot("full")
     assert state == "published"
     load_batch(db, second)
@@ -39,7 +40,6 @@ def test_incremental_retry_full_and_backfill_agree(db, make_runner, name):
             "SELECT min(d), max(d) FROM (SELECT (booked_at AT TIME ZONE 'UTC')::date d FROM wh.fct_booking WHERE run_id = %(r)s "
             "UNION ALL SELECT (effective_at AT TIME ZONE 'UTC')::date FROM wh.fct_booking_fee WHERE run_id = %(r)s) x",
             {"r": full}).fetchone()
-    from datetime import timedelta
     backfill, state = runner.one_shot("backfill", (first_day, last_day + timedelta(days=1)))
     assert state == "published" and pointer(db) == backfill
     outputs = {mode: logical(db, run) for mode, run in
@@ -61,3 +61,52 @@ def test_incremental_retry_full_and_backfill_agree(db, make_runner, name):
         assert outputs["incremental_with_retry"][table] == outputs["full_rebuild"][table], (name, table, "incremental")
         assert outputs["backfill"][table] == outputs["full_rebuild"][table], (name, table, "backfill")
     assert len(set(sums.values())) == 1
+    return base, outputs["full_rebuild"]
+
+
+@pytest.mark.parametrize("name", ANALYTICS)
+def test_incremental_retry_full_and_backfill_agree(db, make_runner, name):
+    first, second = batches(name)
+    equivalence(db, make_runner(input_mode="live", sleep=lambda s: None), name, first, second)
+
+
+def emission(ref, booking, version, status="confirmed"):
+    return {"ref": ref, "partition": 0, "event": {
+        "event_id": f"lv-{ref}", "event_type": "booking_created" if version == 1 else "booking_updated",
+        "booking_id": booking, "booking_version": version, "event_time": f"2026-09-0{version}T10:00:00.000000Z",
+        "emitted_at": f"2026-09-0{version}T10:00:01.000000Z", "schema_version": 1,
+        "booked_at": "2026-09-01T10:00:00.000000Z", "customer_id": "C1", "property_id": "P1", "status": status,
+        "amount_minor": 40000, "currency": "EUR"}}
+
+
+def fee(entry_id, booking, minor, day, reversed_entry_id=None):
+    return {"fee_entry_id": entry_id, "booking_id": booking, "property_id": "P1",
+            "entry_type": "reversal" if reversed_entry_id else "earned", "fee_minor": minor, "currency": "EUR",
+            "effective_at": f"2026-09-{day:02d}T12:00:00.000000Z", "reversed_entry_id": reversed_entry_id}
+
+
+def revision(dimension, key, attributes):
+    return {"dimension_name": dimension, "natural_key": key, "revision": 1, "valid_from": "2025-01-01T00:00:00.000000Z",
+            "recorded_at": "2025-01-01T00:00:00.000000Z", "attributes": attributes}
+
+
+def test_live_mode_equivalence_with_an_unresolved_fee_and_a_staged_reversal(db, make_runner):
+    """U14's live-mode case. The base publishes fee lv-F1 of booking LV2, which has not arrived (an
+    unresolved key), and reversal lv-R1 of earned entry lv-F2, which has not arrived (staged). The
+    next batch delivers LV2, lv-F2 (500) and a second reversal lv-R2 (400): in commit order R1 (200)
+    is accepted and R2 would take the reversed total to 600 > 500, so it is rejected over_reversal.
+    Incremental, full rebuild and backfill agree on that."""
+    first = ([emission("e1", "LV1", 1)], [revision("customer", "C1", {"segment": "leisure"}),
+                                          revision("property", "P1", {"region": "north"})],
+             [fee("lv-F1", "LV2", 300, 2), fee("lv-R1", "LV1", -200, 3, "lv-F2")])
+    second = ([emission("e2", "LV2", 1)], [], [fee("lv-F2", "LV1", 500, 2), fee("lv-R2", "LV1", -400, 4, "lv-F2")])
+    base, rows = equivalence(db, make_runner(input_mode="live", sleep=lambda s: None), "live-mode", first, second)
+    with db.connect() as su:
+        before = dict(su.execute("SELECT fee_entry_id, decision FROM wh.fee_decision WHERE run_id = %s", (base,)).fetchall())
+        unresolved = sorted(su.execute("SELECT kind, key, referenced_by FROM wh.unresolved_keys WHERE run_id = %s",
+                                       (base,)).fetchall())
+    assert before == {"lv-F1": "accepted", "lv-R1": "staged"}, before
+    assert unresolved == [("fee_booking", "LV2", "lv-F1"), ("reversal_parent", "lv-F2", "lv-R1")], unresolved
+    decisions = {(d := json.loads(r))["fee_entry_id"]: (d["decision"], d["reason"]) for r in rows["fee_decision"]}
+    assert decisions == {"lv-F1": ("accepted", None), "lv-F2": ("accepted", None), "lv-R1": ("accepted", None),
+                         "lv-R2": ("rejected", "over_reversal")}, decisions

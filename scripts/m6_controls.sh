@@ -46,6 +46,12 @@ control backfill-recomputes-all booking-analytics/dbt/macros/run.sql \
   tests/runner/test_backfill.py::test_a_backfill_recomputes_its_interval_and_copies_the_rest_of_a_perturbed_base \
   'assert rows(db, "fct_booking", backfill, outside) == rows(db, "fct_booking", base, outside)'
 
+control reversal-not-grouped booking-analytics/dbt/models/runner/affected.sql \
+  'coalesce(f.reversed_entry_id, f.fee_entry_id) as fee_group' \
+  'f.fee_entry_id as fee_group' \
+  tests/runner/test_equivalence.py::test_live_mode_equivalence_with_an_unresolved_fee_and_a_staged_reversal \
+  'assert outputs["incremental_with_retry"][table] == outputs["full_rebuild"][table], (name, table, "incremental")'
+
 # U15: schedule, freshness, status, reconciliation
 control no-own-run-skips warehouse-runner/runner/schedule.py \
   'while due <= finished and' \
