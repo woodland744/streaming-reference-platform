@@ -552,6 +552,21 @@ All KTDs were decided by team lead (autonomous).
     5. The pointer is the last published run and its manifest holds all 400 events. The status view shows the run as live and blocked, with an input age past 120 s.
 
     `recovery_steps.judge_schedule` is a pure function, and `tests/db/test_schedule_check.py` breaks each rule on its own. The runner container runs beside the producer and stays inside the dev allowance that `run_exclusive` counts.
+- KTD66. **M6 simplify decisions and a known growth limit.** Decided by implementer (autonomous), M6 ce-simplify-code.
+  - **Applied:**
+    - `core.pointer`, `core.running_runs`, `core.run_tables` and `Runner.record_stage` each replace repeated SQL. `logical_output` uses `run_tables`.
+    - The run-ID kind is written as plain branches.
+    - The dashboard's status import is moved to module level.
+    - Migration 0013 indexes `ops.run_event (run_id, event_id DESC)`, which the latest-state reads use.
+    - The CLI's start-up abandon step takes the lock only if it is free at once (`acquire()`), instead of waiting up to 120 s and then waiting again for the command. While another writer holds the lock, its runs cannot be called abandoned, so nothing is lost by skipping the step.
+  - **Not applied:**
+    - A shared lock context manager for tick, one-shot, check, rollback and prune: their skip and error behaviour differs, and the lock logic is a safety check.
+    - A dbt `group_key` macro: the six key expressions are covered by the equivalence evidence and stay as written.
+    - Streaming `logical_output`: replay and evidence sizes are small.
+    - Moving `metrics.published_run`: the M5 metric tests use it.
+    - `recovery_steps.FRESHNESS_S` stays a copy, because the producer container cannot import the runner. A test pins it equal to `core.FRESHNESS_S`.
+    - `scripts/m5_controls.sh` keeps its own copy of the control machinery that `scripts/controls.sh` now holds, since the M5 evidence was produced with it.
+  - **Known limit, for the checkpoint:** every live tick seals a manifest. Each `ops.manifest_ledger` row set copies the ledger's keys, including on idle ticks that end `no_change` or `blocked_stale`. Manifests are never deleted in this release (BLOCKERS 4), so on a long-running service manifest storage grows with ticks × ledger size. Possible fixes are a cheap idle pre-check before sealing, or pruning the manifests of unpublished runs. Both change KTD9 and KTD10's records, so neither is made here.
 - KTD33 (renumbered from a duplicate KTD28). **Nested `run_exclusive.sh` calls run under the outer lock.** Decided by implementer (autonomous), M0 review fixes; hardened after the M1 review. The outer call exports `RUN_EXCLUSIVE_HOLDER`. An inner call whose inherited fd 9 is the lock file runs `flock -n 9` on it, which succeeds only because that open file description already holds the lock; with any other fd 9, or none, it opens the lock file and takes the lock normally, so neither the variable nor an fd on the lock file alone can bypass it. That is what lets `make ci` run `check-compose` and `test-py` as exclusive steps of one exclusive run. The dev-running and budget checks still apply to inner calls.
 - KTD34 (renumbered from a duplicate KTD29). **One facts directory per `make` run.** Decided by implementer (autonomous), M0 review fixes. The `facts` target collects only when `$(FACTS)` does not exist yet, so targets in the same run (`make ci`) share one snapshot. `docker_facts.sh` still refuses to overwrite an existing directory.
 

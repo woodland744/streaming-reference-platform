@@ -15,13 +15,14 @@ def status(conn, now=None):
     s["age_s"] = int((now - s["source_cutoff"]).total_seconds())
     # fixture and backfill runs close over a declared input: never presented as live (R34)
     s["input_label"] = "live" if s["input_mode"] == "live" else "closed input, not live"
-    s["blocked"] = None if s["last_state"] is None else (
-        s["last_state"] + (f" ({s['last_category']})" if s["last_category"] else ""))
+    s["blocked"] = s["last_state"]
+    if s["last_state"] and s["last_category"]:
+        s["blocked"] += f" ({s['last_category']})"
     return s
 
 
 def line(s):
-    parts = [f"Run {s['run_id']}", f"{s['input_label']}", f"source cutoff {s['source_cutoff']:%Y-%m-%d %H:%M:%S} UTC",
+    parts = [f"Run {s['run_id']}", s["input_label"], f"source cutoff {s['source_cutoff']:%Y-%m-%d %H:%M:%S} UTC",
              f"input age {s['age_s']} s"]
     if s["blocked"]:
         parts.append(f"newer run {s['last_run_id']} not published: {s['blocked']}")

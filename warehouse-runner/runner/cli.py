@@ -20,7 +20,7 @@ import sys
 import time
 from datetime import date
 
-from runner import core
+from runner import core, schedule
 
 
 def runner_from_env(input_mode):
@@ -60,7 +60,9 @@ def main(argv=None):
 
     runner = runner_from_env(getattr(args, "input", "live"))
     try:
-        if runner.acquire(core.LOCK_WAIT_S):
+        # Only a lock taken at once proves no other writer is running; a busy lock leaves the
+        # abandoned runs to that writer's own next start instead of waiting here too.
+        if runner.acquire():
             with runner.connect() as conn:
                 runner.abandon_unfinished(conn)
             runner.release()
@@ -71,7 +73,6 @@ def main(argv=None):
         elif args.command == "tick":
             run_id, state = runner.tick()
         elif args.command == "schedule":
-            from runner import schedule
             schedule.Scheduler(runner).run_ticks(args.ticks)
             return 0
         elif args.command == "rollback":

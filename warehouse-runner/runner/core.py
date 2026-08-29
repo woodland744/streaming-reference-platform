@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
+import psycopg.conninfo
 import psycopg.sql
 
 REPO = Path(__file__).resolve().parents[2]
@@ -66,15 +67,34 @@ def classify(exc):
     return "transient" if code.startswith(TRANSIENT_SQLSTATE_CLASSES) else "contract"
 
 
-def logical_output(conn, run_id):
-    """Every run-scoped warehouse table's rows for run_id, without run_id, as sorted JSON: the
-    logical output of R33, execution metadata excluded (KTD61)."""
-    tables = [t for (t,) in conn.execute(
+def pointer(conn):
+    """The published run, or None before the first publication."""
+    return conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+
+
+def running_runs(conn):
+    """Runs whose latest recorded state is running."""
+    return [r for (r,) in conn.execute(
+        "SELECT run_id FROM (SELECT DISTINCT ON (run_id) run_id, state FROM ops.run_event "
+        "ORDER BY run_id, event_id DESC) AS l WHERE state = 'running'")]
+
+
+def run_tables(conn):
+    """The run-scoped warehouse tables: every wh base table with a run_id column, by name."""
+    return [t for (t,) in conn.execute(
         "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t "
         "USING (table_schema, table_name) WHERE c.table_schema = 'wh' AND c.column_name = 'run_id' "
-        "AND t.table_type = 'BASE TABLE' AND c.table_name NOT IN ('affected', 'affected_group') ORDER BY 1")]
+        "AND t.table_type = 'BASE TABLE' ORDER BY 1")]
+
+
+def logical_output(conn, run_id):
+    """Every run-scoped warehouse table's rows for run_id, without run_id, as sorted JSON: the
+    logical output of R33, execution metadata excluded (KTD61). The runner's own affected sets
+    are not output."""
     out = {}
-    for table in tables:
+    for table in run_tables(conn):
+        if table in ("affected", "affected_group"):
+            continue
         rows = conn.execute(psycopg.sql.SQL("SELECT to_jsonb(t) - 'run_id' FROM wh.{} t WHERE run_id = %s").format(
             psycopg.sql.Identifier(table)), (run_id,)).fetchall()
         out[table] = sorted(json.dumps(r, sort_keys=True) for (r,) in rows)
@@ -138,9 +158,7 @@ class Runner:
     def abandon_unfinished(self, conn):
         """On start (KTD10): every run whose latest state is running is failed/abandoned; its
         manifest and partial outputs stay for diagnosis."""
-        stale = [r for (r,) in conn.execute(
-            "SELECT run_id FROM (SELECT DISTINCT ON (run_id) run_id, state FROM ops.run_event "
-            "ORDER BY run_id, event_id DESC) AS l WHERE state = 'running'").fetchall()]
+        stale = running_runs(conn)
         for run_id in stale:
             self.record_state(conn, run_id, "failed", "abandoned", "the runner restarted while the run was running")
         return stale
@@ -149,6 +167,13 @@ class Runner:
         return conn.execute("SELECT held FROM ops.publication_hold").fetchone()[0]
 
     # ------------------------------------------------------------------------- stages
+    def record_stage(self, conn, run_id, name, attempt, started, input_hash, failure=None):
+        """One finished stage attempt: succeeded, or failed with the failure's category."""
+        conn.execute("INSERT INTO ops.stage (run_id, stage, attempt, started_at, ended_at, status, input_hash, "
+                     "error_category, error_detail) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                     (run_id, name, attempt, started, self.now(), "failed" if failure else "succeeded", input_hash,
+                      failure and failure.category, failure and failure.detail[:500]))
+
     def stage(self, conn, run_id, name, input_hash, action):
         """Run one stage with up to MAX_ATTEMPTS for transient errors, recording each attempt."""
         for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -162,12 +187,9 @@ class Runner:
             except psycopg.Error as exc:
                 failure = StageError(classify(exc), f"{type(exc).__name__}")
             else:
-                conn.execute("INSERT INTO ops.stage (run_id, stage, attempt, started_at, ended_at, status, input_hash) "
-                             "VALUES (%s, %s, %s, %s, %s, 'succeeded', %s)", (run_id, name, attempt, started, self.now(), input_hash))
+                self.record_stage(conn, run_id, name, attempt, started, input_hash)
                 return result
-            conn.execute("INSERT INTO ops.stage (run_id, stage, attempt, started_at, ended_at, status, input_hash, "
-                         "error_category, error_detail) VALUES (%s, %s, %s, %s, %s, 'failed', %s, %s, %s)",
-                         (run_id, name, attempt, started, self.now(), input_hash, failure.category, failure.detail[:500]))
+            self.record_stage(conn, run_id, name, attempt, started, input_hash, failure)
             if failure.category != "transient":
                 raise Abort("failed", failure.category, f"{name}: {failure.detail[:200]}")
             if attempt < MAX_ATTEMPTS:
@@ -242,15 +264,16 @@ class Runner:
         the no_change comparison, which only gate publication, and ends checked."""
         deadline = time.monotonic() + WALL_CLOCK_S
         with self.connect() as conn:
-            base = conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+            base = pointer(conn)
             if build_mode != "full" and base is None:
                 raise ValueError(f"a {build_mode} run needs a published base")
-            run_id = run_id or new_run_id(("check" if not publish else build_mode if build_mode != "full"
-                                            else self.input_mode))
+            if run_id is None:
+                # run IDs name what the run is: check-, incremental-, backfill-, or fixture-/live- for full
+                kind = "check" if not publish else self.input_mode if build_mode == "full" else build_mode
+                run_id = new_run_id(kind)
             started = self.now()
             digest = self.seal(conn, run_id, build_mode, base, interval)
-            conn.execute("INSERT INTO ops.stage (run_id, stage, attempt, started_at, ended_at, status, input_hash) "
-                         "VALUES (%s, 'seal', 1, %s, %s, 'succeeded', %s)", (run_id, started, self.now(), digest))
+            self.record_stage(conn, run_id, "seal", 1, started, digest)
             if scheduled_at is not None:
                 self.record_tick(conn, scheduled_at, "ran", run_id=run_id)
             try:
@@ -291,7 +314,7 @@ class Runner:
                 self.release()
                 self.record_tick(conn, scheduled_at, "skipped", "held")
                 return None, "skipped"
-            base = conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+            base = pointer(conn)
         try:
             return self.run("full" if base is None else build_mode, scheduled_at=scheduled_at)
         finally:
@@ -339,7 +362,7 @@ class Runner:
             raise RuntimeError("another writer holds the lock")
         try:
             with self.connect() as conn, conn.transaction():
-                current = conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+                current = pointer(conn)
                 if not conn.execute("SELECT 1 FROM ops.publication WHERE run_id = %s", (target,)).fetchone():
                     raise ValueError("only a published generation can be rolled back to")
                 if conn.execute("SELECT 1 FROM ops.prune_event WHERE run_id = %s", (target,)).fetchone():
@@ -355,24 +378,15 @@ class Runner:
         with self.connect() as conn, conn.transaction():
             self.set_hold(conn, False, reason)
 
-    def run_tables(self, conn):
-        return [t for (t,) in conn.execute(
-            "SELECT table_name FROM information_schema.columns WHERE table_schema = 'wh' AND column_name = 'run_id' "
-            "AND table_name IN (SELECT table_name FROM information_schema.tables WHERE table_schema = 'wh' "
-            "AND table_type = 'BASE TABLE') ORDER BY table_name")]
-
     def protected(self, conn, keep):
         """Generations pruning must keep (KTD10): the published one, its base, the `keep` most
         recently published, and every run still running."""
-        current = conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+        current = pointer(conn)
         base = conn.execute("SELECT base_run_id FROM ops.run_meta WHERE run_id = %s", (current,)).fetchone()
         recent = [r for (r,) in conn.execute(
             "SELECT run_id FROM (SELECT DISTINCT ON (run_id) run_id, moved_at FROM ops.publication_event "
             "ORDER BY run_id, moved_at DESC) AS e ORDER BY moved_at DESC LIMIT %s", (keep,))]
-        running = [r for (r,) in conn.execute(
-            "SELECT run_id FROM (SELECT DISTINCT ON (run_id) run_id, state FROM ops.run_event "
-            "ORDER BY run_id, event_id DESC) AS l WHERE state = 'running'")]
-        return {r for r in [current, base[0] if base else None, *recent, *running] if r}
+        return {r for r in [current, base[0] if base else None, *recent, *running_runs(conn)] if r}
 
     def prune(self, run_id, keep=3, wait_s=LOCK_WAIT_S):
         """Delete one generation's warehouse rows, under the lock; refuses a protected one."""
@@ -383,7 +397,7 @@ class Runner:
                 if run_id in self.protected(conn, keep):
                     raise ValueError("refusing to prune a published, base, recently published or running generation")
                 rows = 0
-                for table in self.run_tables(conn):
+                for table in run_tables(conn):
                     rows += conn.execute(psycopg.sql.SQL("DELETE FROM wh.{} WHERE run_id = %s").format(
                         psycopg.sql.Identifier(table)), (run_id,)).rowcount
                 conn.execute("INSERT INTO ops.prune_event (run_id, rows) VALUES (%s, %s)", (run_id, rows))

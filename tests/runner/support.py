@@ -24,7 +24,7 @@ def load_phase(db, name, phase):
 
 def pointer(db):
     with db.connect() as su:
-        return su.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+        return core.pointer(su)
 
 
 def states(db, run_id):

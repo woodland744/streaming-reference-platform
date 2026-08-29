@@ -16,7 +16,9 @@ import psycopg
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import metrics  # noqa: E402
+import status  # noqa: E402
 
 QUERY_LOG = deque(maxlen=1000)   # bounded: the dashboard process runs for days
 AFTER_FIRST_QUERY = None
@@ -65,7 +67,6 @@ def _logged_sql(conn, name, run_id, f, **extra):
 
 def published_run():
     """The one read of the pointer per script run, with its status line (status.py, U15)."""
-    import status
     return status.status(connection())
 
 
