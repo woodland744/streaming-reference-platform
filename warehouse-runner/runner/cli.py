@@ -24,14 +24,12 @@ from runner import core, schedule
 
 
 def runner_from_env(input_mode):
-    dsn = (f"host={os.environ.get('PGHOST', 'postgres')} dbname={os.environ.get('SRP_DBNAME', 'booking')} "
-           f"user=warehouse_runner password={os.environ.get('SRP_WAREHOUSE_RUNNER_PASSWORD', 'warehouse_runner-local')}")
     hooks = {}
     pause = os.environ.get("SRP_RUNNER_TEST_PAUSE")   # tests only: "stage:seconds", a sleep before that stage
     if pause:
         stage, seconds = pause.split(":")
         hooks[stage] = lambda run_id, attempt: time.sleep(float(seconds))
-    return core.Runner(dsn, input_mode=input_mode, hooks=hooks)
+    return core.Runner(core.dsn(os.environ.get("SRP_DBNAME", "booking")), input_mode=input_mode, hooks=hooks)
 
 
 def main(argv=None):

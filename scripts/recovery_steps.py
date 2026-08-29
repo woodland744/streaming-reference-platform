@@ -24,9 +24,9 @@ recovery_checks() holds the per-scenario recovery assertions that stream_scenari
 import argparse
 import hashlib
 import json
-import os
 import sys
 import time
+from datetime import datetime
 import urllib.request
 import uuid
 from pathlib import Path
@@ -189,10 +189,8 @@ def warehouse():
 
 def runner(db):
     """The warehouse runner on the scenario database. The stream is live input (KTD59)."""
-    from database import migrate  # dev only, like create_db
-
-    return warehouse().Runner(f"host={os.environ.get('PGHOST', 'postgres')} dbname={db} user=warehouse_runner "
-                       f"password={migrate.role_password('warehouse_runner')}", input_mode="live")
+    core = warehouse()
+    return core.Runner(core.dsn(db), input_mode="live")
 
 
 def mart_boundary(db):
@@ -207,7 +205,7 @@ def mart_boundary(db):
     if state != "published":
         raise SystemExit(f"replay-record: the mart baseline run {run_id} ended {state}")
     with psycopg.connect(dbname=db, autocommit=True) as conn:
-        digest = conn.execute("SELECT manifest_hash FROM ops.run WHERE run_id = %s", (run_id,)).fetchone()[0]
+        digest = core.manifest_hash(conn, run_id)
         tables = {t: core.checksum(rows) for t, rows in core.logical_output(conn, run_id).items()}
     return {"run_id": run_id, "manifest_hash": digest, "tables": tables}
 
@@ -225,7 +223,7 @@ def mart_check(db, marts):
     if state != "checked":
         return [f"the check run ended {state}"], {"base_run": marts["run_id"], "check_run": check_run}
     with psycopg.connect(dbname=db, autocommit=True) as conn:
-        digest = conn.execute("SELECT manifest_hash FROM ops.run WHERE run_id = %s", (check_run,)).fetchone()[0]
+        digest = core.manifest_hash(conn, check_run)
         built = core.logical_output(conn, check_run)
         published = core.logical_output(conn, marts["run_id"])
     tables = {t: {"rows": len(rows), "checksum": core.checksum(rows)} for t, rows in built.items()}
@@ -330,8 +328,6 @@ FRESHNESS_S = 120   # the runner's live freshness limit (warehouse-runner/runner
 
 def judge_schedule(facts, count, n_ticks):
     """The scheduled run's rules (U15, KTD62); an AssertionError names the first rule broken."""
-    from datetime import datetime
-
     ticks = facts["ticks"]
     assert len(ticks) == n_ticks, f"{len(ticks)} ticks recorded, not {n_ticks}"
     times = [datetime.fromisoformat(t["scheduled_at"]) for t in ticks]

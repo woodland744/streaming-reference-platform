@@ -1,10 +1,8 @@
 """Helpers of the runner tests: the Runner's connection string and small database reads."""
 
-import os
 import sys
 from pathlib import Path
 
-from database import migrate
 from loader import load
 
 REPO = Path(__file__).resolve().parents[2]
@@ -13,8 +11,7 @@ from runner import core  # noqa: E402
 
 
 def dsn(db):
-    return (f"host={os.environ.get('PGHOST', 'postgres')} dbname={db.name} user=warehouse_runner "
-            f"password={migrate.role_password('warehouse_runner')}")
+    return core.dsn(db.name)
 
 
 def load_phase(db, name, phase):
@@ -36,10 +33,6 @@ def states(db, run_id):
 def logical(db, run_id):
     with db.connect() as su:
         return core.logical_output(su, run_id)
-
-
-def checksum(rows):
-    return core.checksum(rows)
 
 
 def batches(name):

@@ -67,6 +67,17 @@ def classify(exc):
     return "transient" if code.startswith(TRANSIENT_SQLSTATE_CLASSES) else "contract"
 
 
+def dsn(dbname):
+    """libpq conninfo of the warehouse_runner role on dbname (password SRP_WAREHOUSE_RUNNER_PASSWORD,
+    the migrator's local default otherwise)."""
+    return (f"host={os.environ.get('PGHOST', 'postgres')} dbname={dbname} user=warehouse_runner "
+            f"password={os.environ.get('SRP_WAREHOUSE_RUNNER_PASSWORD', 'warehouse_runner-local')}")
+
+
+def manifest_hash(conn, run_id):
+    return conn.execute("SELECT manifest_hash FROM ops.run WHERE run_id = %s", (run_id,)).fetchone()[0]
+
+
 def pointer(conn):
     """The published run, or None before the first publication."""
     return conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
@@ -280,8 +291,7 @@ class Runner:
                 gated = publish and build_mode != "backfill"
                 if gated and self.input_mode == "live" and not self.fresh(conn):
                     raise Abort("blocked_stale", detail=f"no event accepted in the last {FRESHNESS_S} s")
-                if gated and not rebuild and base is not None and conn.execute(
-                        "SELECT manifest_hash FROM ops.run WHERE run_id = %s", (base,)).fetchone()[0] == digest:
+                if gated and not rebuild and base is not None and manifest_hash(conn, base) == digest:
                     raise Abort("no_change", detail=f"the manifest equals {base}'s")
                 dbt_base = base if build_mode != "full" else None
                 self.stage(conn, run_id, "facts", digest,

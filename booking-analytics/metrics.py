@@ -4,7 +4,8 @@ run the files in sql/metrics/ through this module, unchanged.
 A filter is an inclusive UTC date range (as the dashboard and the oracle state it), an optional
 region list (None means every region, `unknown` included) and exactly one currency; the SQL takes
 the range half-open, so date_to is passed as the next day. Every query names its run: the caller
-reads the published pointer once (published_run) and passes that run everywhere.
+reads the published pointer once and passes that run everywhere (the dashboard through
+dashboard/status.py, which also reads the status inputs; tests through published_run).
 """
 
 from dataclasses import dataclass

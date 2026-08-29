@@ -13,7 +13,7 @@ import pytest
 
 from tests.analytics.test_models_vs_oracle import ANALYTICS
 from tests.runner.conftest import EVIDENCE
-from tests.runner.support import batches, checksum, core, load_batch, logical, pointer
+from tests.runner.support import batches, core, load_batch, logical, pointer
 
 
 def equivalence(db, runner, name, first, second):
@@ -44,7 +44,7 @@ def equivalence(db, runner, name, first, second):
     assert state == "published" and pointer(db) == backfill
     outputs = {mode: logical(db, run) for mode, run in
                (("incremental_with_retry", incremental), ("full_rebuild", full), ("backfill", backfill))}
-    sums = {mode: checksum(rows) for mode, rows in outputs.items()}
+    sums = {mode: core.checksum(rows) for mode, rows in outputs.items()}
     if EVIDENCE:
         out = Path(EVIDENCE) / "equivalence"
         out.mkdir(parents=True, exist_ok=True)
