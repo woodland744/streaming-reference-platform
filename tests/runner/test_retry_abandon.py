@@ -75,3 +75,26 @@ def test_a_killed_runner_leaves_an_abandoned_run_and_the_next_one_publishes(db, 
         assert su.execute("SELECT count(*) FROM ops.manifest_ledger WHERE run_id = %s", (run_id,)).fetchone() == (1,)
     fresh, state = runner.one_shot()
     assert state == "published" and fresh != run_id and pointer(db) == fresh
+
+
+def test_database_errors_are_transient_by_sqlstate_class(db):
+    """KTD10: connection loss (08), serialization (40001), deadlock (40P01) and shutdown (57P0x)
+    are transient; anything else, here a unique violation raised by the server, is a contract error."""
+    import psycopg
+
+    from tests.runner.support import core
+
+    class Diag:
+        def __init__(self, sqlstate):
+            self.diag = type("D", (), {"sqlstate": sqlstate})()
+
+    got = {code: core.classify(Diag(code)) for code in ("08006", "40001", "40P01", "57P01", "57P03", "23505", "42P01")}
+    assert got == {"08006": "transient", "40001": "transient", "40P01": "transient", "57P01": "transient",
+                   "57P03": "transient", "23505": "contract", "42P01": "contract"}
+    with db.connect() as su:
+        try:
+            su.execute("SELECT 1/0")
+        except psycopg.Error as exc:
+            assert core.classify(exc) == "contract" and exc.diag.sqlstate == "22012"
+        else:
+            raise AssertionError("1/0 did not fail")

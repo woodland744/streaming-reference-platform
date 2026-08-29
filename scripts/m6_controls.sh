@@ -11,10 +11,16 @@ controls_setup m6-controls
 
 # U13/U14: the runner
 control no-transient-retry warehouse-runner/runner/core.py \
-  'return "transient" if code.startswith(TRANSIENT_SQLSTATE_CLASSES) else "contract"' \
-  'return "contract"' \
+  'category = "transient" if any(t in text.lower() for t in TRANSIENT_TEXT) else "semantic"' \
+  'category = "semantic"' \
   tests/runner/test_retry_abandon.py::test_a_terminated_connection_during_marts_succeeds_on_attempt_2 \
   'assert terminated and state == "published"'
+
+control sqlstate-not-transient warehouse-runner/runner/core.py \
+  'return "transient" if code.startswith(TRANSIENT_SQLSTATE_CLASSES) else "contract"' \
+  'return "contract"' \
+  tests/runner/test_retry_abandon.py::test_database_errors_are_transient_by_sqlstate_class \
+  'assert got == {"08006": "transient", "40001": "transient", "40P01": "transient", "57P01": "transient",'
 
 control no-abandon warehouse-runner/runner/core.py \
   '            self.record_state(conn, run_id, "failed", "abandoned", "the runner restarted while the run was running")' \
@@ -45,7 +51,7 @@ control no-own-run-skips warehouse-runner/runner/schedule.py \
   'while due <= finished and' \
   'while False and' \
   tests/runner/test_schedule.py::test_ticks_are_minute_aligned_and_each_missed_tick_is_one_skip \
-  'assert [t for t, _ in ticks] == [minute(1), minute(2), minute(3), minute(4)]'
+  'assert [o for _, o in ticks][1:3] == ["skipped", "skipped"] and ticks[0][1] == "published"'
 
 control no-freshness-gate warehouse-runner/runner/core.py \
   'if gated and self.input_mode == "live" and not self.fresh(conn):' \
