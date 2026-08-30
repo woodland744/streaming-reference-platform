@@ -34,11 +34,29 @@ control no-abandon warehouse-runner/runner/core.py \
   tests/runner/test_retry_abandon.py::test_a_killed_runner_leaves_an_abandoned_run_and_the_next_one_publishes \
   'assert states(db, run_id) == [("running", None), ("failed", "abandoned")]'
 
-control prune-anything warehouse-runner/runner/core.py \
-  'if run_id in self.protected(conn, keep):' \
-  'if False:' \
+control prune-recently-published warehouse-runner/runner/core.py \
+  '            return f"published in the last {PRUNE_RECENT_MIN} minutes"' \
+  '            return None' \
   tests/runner/test_rollback_prune.py::test_pruning_refuses_protected_generations \
-  'with pytest.raises(ValueError, match="refusing to prune")'
+  'with pytest.raises(ValueError, match=f"^refusing to prune: {rule}$")'
+
+control prune-a-base warehouse-runner/runner/core.py \
+  '            return "the base of another run"' \
+  '            return None' \
+  tests/runner/test_rollback_prune.py::test_pruning_refuses_protected_generations \
+  'with pytest.raises(ValueError, match=f"^refusing to prune: {rule}$")'
+
+control prune-a-running-run warehouse-runner/runner/core.py \
+  '            return "a running run"' \
+  '            return None' \
+  tests/runner/test_rollback_prune.py::test_a_running_run_or_an_unfinished_replays_baseline_is_never_pruned \
+  'with pytest.raises(ValueError, match="^refusing to prune: a running run$")'
+
+control prune-a-replay-baseline warehouse-runner/runner/core.py \
+  '            return "the mart baseline of an unfinished replay"' \
+  '            return None' \
+  tests/runner/test_rollback_prune.py::test_a_running_run_or_an_unfinished_replays_baseline_is_never_pruned \
+  'with pytest.raises(ValueError, match="^refusing to prune: the mart baseline of an unfinished replay$")'
 
 control rollback-without-hold warehouse-runner/runner/core.py \
   '                self.set_hold(conn, True, f"rolled back from {current} to {target}: {reason}")' \
@@ -70,6 +88,18 @@ control no-run-id-index booking-analytics/dbt/macros/run_scoped.sql \
   tests/runner/test_lifecycle.py::test_every_run_scoped_table_is_indexed_by_run \
   'assert [t for t, _ in first] == tables and len(tables) > 10'
 
+control reversal-chain-missed booking-analytics/dbt/models/runner/affected.sql \
+  '     or f.reversed_entry_id in (select fee_entry_id from new_fees)' \
+  '' \
+  tests/runner/test_equivalence.py::test_a_reversal_of_a_newly_arrived_reversal_is_recomputed \
+  'assert outputs["incremental_with_retry"][table] == outputs["full_rebuild"][table], (name, table, "incremental")'
+
+control carry-forward-not-in booking-analytics/dbt/macros/run.sql \
+  '      and not exists (select 1 from keys as k where k.affected_key is not distinct from ({{ key }})::text)' \
+  '      and ({{ key }})::text not in (select affected_key from keys)' \
+  tests/runner/test_equivalence.py::test_a_null_key_group_of_the_base_is_carried_unchanged \
+  'assert carried == planted and len(planted) == 1, (carried, planted)'
+
 # U15: schedule, freshness, status, reconciliation
 control no-own-run-skips warehouse-runner/runner/schedule.py \
   'while due <= finished and' \
@@ -78,10 +108,29 @@ control no-own-run-skips warehouse-runner/runner/schedule.py \
   'assert [o for _, o in ticks][1:3] == ["skipped", "skipped"] and ticks[0][1] == "published"'
 
 control no-freshness-gate warehouse-runner/runner/core.py \
-  'if gated and self.input_mode == "live" and not self.fresh(conn):' \
+  'if self.input_mode == "live" and (newest is None or (self.now() - newest).total_seconds() > FRESHNESS_S):' \
   'if False:' \
   tests/runner/test_schedule.py::test_a_stalled_live_source_is_blocked_stale_not_no_change \
-  'assert state == "blocked_stale" and pointer(db) == published'
+  'assert (stale, state) == (None, "blocked_stale") and pointer(db) == published'
+
+# KTD68: the idle pre-check and the manifest superset
+control no-idle-precheck warehouse-runner/runner/core.py \
+  'if not rebuild and base_counts is not None and tuple(now_counts) == tuple(base_counts):' \
+  'if False:' \
+  tests/runner/test_idle.py::test_an_idle_tick_records_no_change_without_sealing \
+  'assert runner.tick() == (None, "no_change")'
+
+control precheck-ledger-only warehouse-runner/runner/core.py \
+  'if not rebuild and base_counts is not None and tuple(now_counts) == tuple(base_counts):' \
+  'if not rebuild and base_counts is not None and now_counts[0] == base_counts[0]:' \
+  "tests/runner/test_idle.py::test_a_new_row_in_any_input_seals_and_publishes[dimension]" \
+  'assert state == "published" and run_id and pointer(db) == run_id != base'
+
+control no-superset-check warehouse-runner/runner/core.py \
+  '                if missing:' \
+  '                if False:' \
+  tests/runner/test_idle.py::test_a_manifest_that_lost_a_base_row_fails_the_run \
+  'assert state == "failed" and states(db, run_id)[-1] == ("failed", "contract")'
 
 control fixture-labelled-live booking-analytics/dashboard/status.py \
   's["input_label"] = "live" if s["input_mode"] == "live" else "closed input, not live"' \
@@ -111,8 +160,8 @@ control check-publishes warehouse-runner/runner/core.py \
   'assert state == "checked" and pointer(db) == base'
 
 control check-gated-by-freshness warehouse-runner/runner/core.py \
-  'gated = publish and build_mode != "backfill"' \
-  'gated = build_mode != "backfill"' \
+  'if publish and build_mode != "backfill":' \
+  'if build_mode != "backfill":' \
   tests/runner/test_check.py::test_a_check_run_builds_and_validates_but_never_publishes \
   'assert state == "checked" and pointer(db) == base'
 

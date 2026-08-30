@@ -3,7 +3,7 @@
 import sys
 from datetime import datetime, timedelta, timezone
 
-from tests.runner.support import REPO, core, load_phase, pointer, states
+from tests.runner.support import REPO, core, load_phase, pointer
 
 sys.path.insert(0, str(REPO / "booking-analytics" / "dashboard"))
 import status  # noqa: E402
@@ -47,7 +47,7 @@ def test_ticks_are_minute_aligned_and_each_missed_tick_is_one_skip(db, make_runn
 def test_a_stalled_live_source_is_blocked_stale_not_no_change(db, make_runner):
     """KTD10: with no new events and the clock past the freshness limit, the next live tick
     records blocked_stale even though its manifest equals the published one; the pointer stays and
-    the dashboard's input age keeps rising."""
+    the dashboard's input age keeps rising. Both outcomes are the tick's record, unsealed (KTD68)."""
     load_phase(db, "fee-reversal", 1)
     clock = Clock(datetime.now(timezone.utc))
     runner = make_runner(input_mode="live", now=clock.now, sleep=clock.sleep)
@@ -57,11 +57,12 @@ def test_a_stalled_live_source_is_blocked_stale_not_no_change(db, make_runner):
         before = status.status(dash, clock.now())
     clock.sleep(core.FRESHNESS_S + 60)
     stale, state = runner.tick()
-    assert state == "blocked_stale" and pointer(db) == published and states(db, stale)[-1] == ("blocked_stale", None)
+    assert (stale, state) == (None, "blocked_stale") and pointer(db) == published
     with db.connect("dashboard_reader") as dash:
         after = status.status(dash, clock.now())
     assert after["run_id"] == published and after["age_s"] > before["age_s"] + core.FRESHNESS_S
-    assert after["blocked"] == "blocked_stale" and "not published: blocked_stale" in status.line(after)
+    assert after["blocked"] == "blocked_stale" and after["last_run_id"] is None
+    assert "last tick: blocked_stale" in status.line(after)
     clock.t = datetime.now(timezone.utc)                       # control: fresh again, unchanged manifest
     _, state = runner.tick()
     assert state == "no_change"
@@ -123,7 +124,7 @@ def test_late_events_reconcile_once_published_and_a_rejected_one_never_pends(db,
 def test_the_schedule_command_runs_its_bounded_ticks(db, monkeypatch, capsys):
     """`python -m runner.cli schedule --ticks 2` (the compose service and the scheduled scenario):
     two ticks, each recorded, then exit 0. Ticks fall due at once here (next_tick and the sleep
-    patched), and without input the live runs are blocked_stale."""
+    patched), and without input both are blocked_stale, unsealed (KTD68)."""
     from runner import cli
 
     made = cli.runner_from_env
@@ -139,5 +140,5 @@ def test_the_schedule_command_runs_its_bounded_ticks(db, monkeypatch, capsys):
     assert cli.main(["schedule", "--ticks", "2"]) == 0
     with db.connect() as su:
         ticks = su.execute("SELECT outcome, run_id FROM ops.tick ORDER BY tick_id").fetchall()
-    assert [o for o, _ in ticks] == ["ran", "ran"]
-    assert [states(db, r)[-1] for _, r in ticks] == [("blocked_stale", None)] * 2
+        runs = su.execute("SELECT count(*) FROM ops.run").fetchone()[0]
+    assert ticks == [("blocked_stale", None), ("blocked_stale", None)] and runs == 0

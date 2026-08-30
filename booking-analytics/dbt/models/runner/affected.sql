@@ -4,8 +4,9 @@
 --   fee_decision) and fee_fact (load_seq of fct_booking_fee).
 -- Incremental: what the manifest added over the base manifest, and what depends on it: bookings
 -- with new events or whose customer or property changed; every entry of a fee group (an earned
--- entry and its reversals) that gained an entry, and every entry sharing a fee_entry_id with a new
--- one; fee facts of those entries and of fees whose booking or property changed.
+-- entry and its reversals) that gained an entry, every entry sharing a fee_entry_id with a new
+-- one, and every reversal of a new entry; fee facts of those entries and of fees whose booking
+-- or property changed.
 -- Backfill [interval_from, interval_to): bookings booked in the interval (in this run or in the
 -- base), their events, fee groups with an entry effective in the interval, and their fee facts.
 {% set mode = build_mode() %}
@@ -39,6 +40,8 @@ with latest as (
 ), fee_keys as (
   select f.load_seq from fees as f
   where f.fee_group in (select fee_group from new_fees) or f.fee_entry_id in (select fee_entry_id from new_fees)
+     -- a reversal of a new entry (Z of a newly arrived reversal Y): its decision depends on its parent
+     or f.reversed_entry_id in (select fee_entry_id from new_fees)
 ), fee_facts as (
   select load_seq from fee_keys
   union

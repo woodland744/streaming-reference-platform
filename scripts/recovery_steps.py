@@ -305,10 +305,12 @@ def wait_ticks(db, want, timeout):
 
 
 def schedule_facts(conn):
-    """What the scheduled run left: every tick with its run's final state and build mode, the
-    pointer and its manifest size, the ledger size and the dashboard's status inputs."""
+    """What the scheduled run left: every tick with its state (a sealed run's final state, or the
+    tick's own unsealed no_change or blocked_stale, KTD68) and build mode, the number of sealed
+    runs, the pointer and its manifest size, the ledger size and the dashboard's status inputs."""
     ticks = [dict(zip(("scheduled_at", "outcome", "reason", "run_id", "state", "build_mode"), r)) for r in conn.execute(
-        "SELECT t.scheduled_at, t.outcome, t.reason, t.run_id, l.state, m.build_mode FROM ops.tick t "
+        "SELECT t.scheduled_at, t.outcome, t.reason, t.run_id, "
+        "CASE WHEN t.outcome IN ('no_change', 'blocked_stale') THEN t.outcome ELSE l.state END, m.build_mode FROM ops.tick t "
         "LEFT JOIN LATERAL (SELECT state FROM ops.run_event e WHERE e.run_id = t.run_id ORDER BY event_id DESC LIMIT 1) l "
         "ON true LEFT JOIN ops.run_meta m ON m.run_id = t.run_id ORDER BY t.scheduled_at")]
     for t in ticks:
@@ -317,7 +319,7 @@ def schedule_facts(conn):
     status = dict(zip(("run_id", "last_state", "input_mode", "age_s"), conn.execute(
         "SELECT run_id, last_state, input_mode, extract(epoch FROM clock_timestamp() - source_cutoff)::int "
         "FROM published.status").fetchone()))
-    return {"ticks": ticks, "pointer": pointer,
+    return {"ticks": ticks, "pointer": pointer, "runs": conn.execute("SELECT count(*) FROM ops.run").fetchone()[0],
             "pointer_events": conn.execute("SELECT count(*) FROM ops.manifest_ledger WHERE run_id = %s",
                                            (pointer,)).fetchone()[0],
             "ledger_events": conn.execute("SELECT count(*) FROM ingest.ledger").fetchone()[0], "status": status}
@@ -327,19 +329,20 @@ FRESHNESS_S = 120   # the runner's live freshness limit (warehouse-runner/runner
 
 
 def judge_schedule(facts, count, n_ticks):
-    """The scheduled run's rules (U15, KTD62); an AssertionError names the first rule broken."""
+    """The scheduled run's rules (U15, KTD62, KTD68); an AssertionError names the first rule broken."""
     ticks = facts["ticks"]
     assert len(ticks) == n_ticks, f"{len(ticks)} ticks recorded, not {n_ticks}"
     times = [datetime.fromisoformat(t["scheduled_at"]) for t in ticks]
     assert all(t.second == 0 and t.microsecond == 0 for t in times), f"ticks not minute-aligned: {times}"
     assert all((b - a).total_seconds() == 60 for a, b in zip(times, times[1:])), "ticks are not 60 s apart"
     for t in ticks:
-        assert t["outcome"] == "ran" or t["reason"] == "lock_held", f"a tick was skipped for {t['reason']}"
-    states = [t["state"] if t["outcome"] == "ran" else "skipped" for t in ticks]
+        assert t["outcome"] != "skipped" or t["reason"] == "lock_held", f"a tick was skipped for {t['reason']}"
+    states = [t["state"] if t["outcome"] != "skipped" else "skipped" for t in ticks]
     ran = [t for t in ticks if t["outcome"] == "ran"]
     assert (ran[0]["state"], ran[0]["build_mode"]) == ("published", "full"), "the first tick did not publish a full run"
     for t in ran:
-        assert t["state"] in ("published", "no_change", "blocked_stale"), f"unexpected state {t['state']}"
+        assert t["state"] == "published", f"a sealed run ended {t['state']}: an idle tick sealed a manifest"
+    assert facts["runs"] == len(ran), f"{facts['runs']} runs sealed for {len(ran)} ticks that ran"
     published = [t for t in ran if t["state"] == "published"]
     assert any(t["build_mode"] == "incremental" for t in published[1:]), "no incremental run was published"
     assert states[-1] == "blocked_stale", f"the last tick is {states[-1]}, not blocked_stale"

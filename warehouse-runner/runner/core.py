@@ -1,13 +1,14 @@
-"""The warehouse runner (U13, U14; KTD9, KTD10, KTD61).
+"""The warehouse runner (U13, U14; KTD9, KTD10, KTD61, KTD68).
 
 One writer at a time: the runner holds a session advisory lock on a dedicated connection, so a
-crash releases it. A run seals its manifest, builds the facts and then the marts with dbt (one
-attempt per stage, up to three for transient database errors), validates, and publishes with the
-compare-and-swap of ops.publish. Every outcome is recorded: a tick that starts no run as an
-ops.tick row (skipped: lock_held or held), a run's states as ops.run_event rows (running,
-no_change, blocked_stale, blocked_unresolved, failed with a category, superseded, published,
-rolled_back, and checked for a build-only check run), and every finished stage attempt as an
-ops.stage row.
+crash releases it. A run first passes the idle pre-check (a stale source or unchanged inputs end
+it unsealed), then seals its manifest, builds the facts and then the marts with dbt (one attempt
+per stage, up to three for transient database errors), validates, and publishes with the
+compare-and-swap of ops.publish. Every outcome is recorded: each tick as one ops.tick row (ran,
+skipped for lock_held or held, or an unsealed no_change or blocked_stale), a sealed run's states
+as ops.run_event rows (running, blocked_unresolved, failed with a category, superseded,
+published, rolled_back, and checked for a build-only check run), and every finished stage attempt
+as an ops.stage row.
 
 Tests drive the runner in process and inject faults through `hooks` (stage name -> callable run
 before each attempt of that stage) and the clock through `now`.
@@ -23,7 +24,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
@@ -45,6 +46,7 @@ BACKOFF_S = (1, 2)            # before attempts 2 and 3
 WALL_CLOCK_S = 600            # a run that has not finished after 10 minutes is aborted
 LOCK_WAIT_S = 120             # one-shot and backfill modes wait this long for the lock
 FRESHNESS_S = 120             # live mode: the newest accepted event must be at most this old
+PRUNE_RECENT_MIN = 15         # a generation published this recently is never pruned
 FACTS = "path:models/staging path:models/history path:models/facts path:models/runner/affected.sql"
 MARTS = "path:models/runner/affected_group.sql path:models/marts path:models/published"
 
@@ -169,9 +171,11 @@ class Runner:
             self.lock_conn = None
 
     # ------------------------------------------------------------------------ records
-    def record_tick(self, conn, scheduled_at, outcome, reason=None, run_id=None):
-        conn.execute("INSERT INTO ops.tick (scheduled_at, outcome, reason, run_id) VALUES (%s, %s, %s, %s)",
-                     (scheduled_at, outcome, reason, run_id))
+    def record_tick(self, conn, scheduled_at, outcome, reason=None, run_id=None, base_run_id=None, detail=None):
+        """A tick's one record (KTD68): ran (with its sealed run), skipped (with a reason), or an
+        unsealed no_change or blocked_stale (with the published base it compared with)."""
+        conn.execute("INSERT INTO ops.tick (scheduled_at, outcome, reason, run_id, base_run_id, detail) "
+                     "VALUES (%s, %s, %s, %s, %s, %s)", (scheduled_at, outcome, reason, run_id, base_run_id, detail))
 
     def record_state(self, conn, run_id, state, category=None, detail=None):
         conn.execute("INSERT INTO ops.run_event (run_id, state, category, detail) VALUES (%s, %s, %s, %s)",
@@ -259,9 +263,37 @@ class Runner:
         raise StageError(classify_text(text), text.strip()[:500] or f"dbt exited {proc.returncode}")
 
     # --------------------------------------------------------------------------- a run
-    def fresh(self, conn):
-        newest = conn.execute("SELECT max(accepted_at) FROM ingest.ledger").fetchone()[0]
-        return newest is not None and (self.now() - newest).total_seconds() <= FRESHNESS_S
+    def precheck(self, conn, base, rebuild):
+        """The idle pre-check (KTD68), before any seal: freshness first, then the three input
+        counts against the published base's, read in one REPEATABLE READ snapshot. Returns
+        (blocked_stale or no_change, detail), or None when the run must seal. The inputs are
+        append-only and every manifest must contain its base's (missing_base_rows), so equal
+        counts mean an equal manifest."""
+        with conn.transaction():
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            newest, *now_counts = conn.execute(
+                "SELECT (SELECT max(accepted_at) FROM ingest.ledger), (SELECT count(*) FROM ingest.ledger), "
+                "(SELECT count(*) FROM source.dimension_revision), (SELECT count(*) FROM source.fee_entry)").fetchone()
+            base_counts = None if base is None else conn.execute(
+                "SELECT ledger_rows, dimension_rows, fee_rows FROM ops.run WHERE run_id = %s", (base,)).fetchone()
+        if self.input_mode == "live" and (newest is None or (self.now() - newest).total_seconds() > FRESHNESS_S):
+            return "blocked_stale", f"no event accepted in the last {FRESHNESS_S} s"
+        if not rebuild and base_counts is not None and tuple(now_counts) == tuple(base_counts):
+            return "no_change", "the ledger, dimension and fee counts equal the base's"
+        return None
+
+    def missing_base_rows(self, conn, run_id, base):
+        """The first manifest table (ledger, dimension, fee) holding a row of the base's manifest
+        that run_id's manifest lacks, or None (P3: the inputs only grow)."""
+        for table, columns in (("ledger", "event_id, envelope_hash"), ("dimension", "load_seq, content_hash"),
+                               ("fee", "load_seq, content_hash")):
+            query = psycopg.sql.SQL(
+                "SELECT EXISTS (SELECT {c} FROM ops.{t} WHERE run_id = %(base)s EXCEPT "
+                "SELECT {c} FROM ops.{t} WHERE run_id = %(run)s)").format(
+                c=psycopg.sql.SQL(columns), t=psycopg.sql.Identifier(f"manifest_{table}"))
+            if conn.execute(query, {"base": base, "run": run_id}).fetchone()[0]:
+                return table
+        return None
 
     def seal(self, conn, run_id, build_mode, base_run_id, interval):
         with conn.transaction():
@@ -292,9 +324,10 @@ class Runner:
 
     def run(self, build_mode="full", interval=None, run_id=None, scheduled_at=None, rebuild=False, publish=True):
         """One run under the lock (the caller holds it). Returns (run_id, final state). rebuild
-        builds even when the manifest equals the base's (an operator's full rebuild). Without
-        publish it is a check run (KTD64): it builds and validates, skips the freshness gate and
-        the no_change comparison, which only gate publication, and ends checked."""
+        builds even when the inputs equal the base's (an operator's full rebuild). Without
+        publish it is a check run (KTD64): it builds and validates and ends checked. A gated run
+        (publishing, not a backfill) first passes the idle pre-check (KTD68): a stale source or
+        unchanged inputs end it unsealed, as the tick's record, and it returns (None, state)."""
         deadline = time.monotonic() + WALL_CLOCK_S
         with self.connect() as conn, self.work_space() as work:
             base = pointer(conn)
@@ -304,17 +337,21 @@ class Runner:
                 # run IDs name what the run is: check-, incremental-, backfill-, or fixture-/live- for full
                 kind = "check" if not publish else self.input_mode if build_mode == "full" else build_mode
                 run_id = new_run_id(kind)
+            if publish and build_mode != "backfill":
+                idle = self.precheck(conn, base, rebuild)
+                if idle is not None:
+                    state, detail = idle
+                    self.record_tick(conn, scheduled_at or self.now(), state, base_run_id=base, detail=detail)
+                    return None, state
             started = self.now()
             digest = self.seal(conn, run_id, build_mode, base, interval)
             self.record_stage(conn, run_id, "seal", 1, started, digest)
             if scheduled_at is not None:
                 self.record_tick(conn, scheduled_at, "ran", run_id=run_id)
             try:
-                gated = publish and build_mode != "backfill"
-                if gated and self.input_mode == "live" and not self.fresh(conn):
-                    raise Abort("blocked_stale", detail=f"no event accepted in the last {FRESHNESS_S} s")
-                if gated and not rebuild and base is not None and manifest_hash(conn, base) == digest:
-                    raise Abort("no_change", detail=f"the manifest equals {base}'s")
+                missing = self.missing_base_rows(conn, run_id, base) if base else None
+                if missing:
+                    raise Abort("failed", "contract", f"the manifest does not contain its base's ({missing})")
                 dbt_base = base if build_mode != "full" else None
                 self.stage(conn, run_id, "facts", digest,
                            lambda: self.dbt(run_id, FACTS, work, dbt_base, build_mode, interval, deadline))
@@ -410,15 +447,28 @@ class Runner:
         with self.connect() as conn, conn.transaction():
             self.set_hold(conn, False, reason)
 
-    def protected(self, conn, keep):
-        """Generations pruning must keep (KTD10): the published one, its base, the `keep` most
-        recently published, and every run still running."""
-        current = pointer(conn)
-        base = conn.execute("SELECT base_run_id FROM ops.run_meta WHERE run_id = %s", (current,)).fetchone()
+    def protection(self, conn, run_id, keep):
+        """Why pruning must keep run_id (KTD10, the plan's retention rules, KTD68), or None: the
+        published generation, a running run, the mart baseline of an unfinished replay, the base of
+        any run, one of the `keep` most recently published, or one published in the last 15 minutes."""
+        if run_id == pointer(conn):
+            return "the published generation"
+        if run_id in running_runs(conn):
+            return "a running run"
+        if conn.execute("SELECT 1 FROM ops.replay WHERE outcome IS NULL "
+                        "AND expected_boundary -> 'marts' ->> 'run_id' = %s", (run_id,)).fetchone():
+            return "the mart baseline of an unfinished replay"
+        if conn.execute("SELECT 1 FROM ops.run_meta WHERE base_run_id = %s", (run_id,)).fetchone():
+            return "the base of another run"
         recent = [r for (r,) in conn.execute(
             "SELECT run_id FROM (SELECT DISTINCT ON (run_id) run_id, moved_at FROM ops.publication_event "
             "ORDER BY run_id, moved_at DESC) AS e ORDER BY moved_at DESC LIMIT %s", (keep,))]
-        return {r for r in [current, base[0] if base else None, *recent, *running_runs(conn)] if r}
+        if run_id in recent:
+            return f"one of the {keep} most recently published"
+        if conn.execute("SELECT 1 FROM ops.publication_event WHERE run_id = %s AND moved_at > %s",
+                        (run_id, self.now() - timedelta(minutes=PRUNE_RECENT_MIN))).fetchone():
+            return f"published in the last {PRUNE_RECENT_MIN} minutes"
+        return None
 
     def prune(self, run_id, keep=3, wait_s=LOCK_WAIT_S):
         """Delete one generation's warehouse rows, under the lock; refuses a protected one."""
@@ -426,8 +476,9 @@ class Runner:
             raise RuntimeError("another writer holds the lock")
         try:
             with self.connect() as conn, conn.transaction():
-                if run_id in self.protected(conn, keep):
-                    raise ValueError("refusing to prune a published, base, recently published or running generation")
+                reason = self.protection(conn, run_id, keep)
+                if reason:
+                    raise ValueError(f"refusing to prune: {reason}")
                 rows = 0
                 for table in run_tables(conn):
                     rows += conn.execute(psycopg.sql.SQL("DELETE FROM wh.{} WHERE run_id = %s").format(

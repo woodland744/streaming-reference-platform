@@ -24,8 +24,10 @@ def status(conn, now=None):
 def line(s):
     parts = [f"Run {s['run_id']}", s["input_label"], f"source cutoff {s['source_cutoff']:%Y-%m-%d %H:%M:%S} UTC",
              f"input age {s['age_s']} s"]
-    if s["blocked"]:
+    if s["blocked"] and s["last_run_id"]:
         parts.append(f"newer run {s['last_run_id']} not published: {s['blocked']}")
+    elif s["blocked"]:                                    # an unsealed tick (KTD68)
+        parts.append(f"last tick: {s['blocked']}")
     if s["held"]:
         parts.append(f"publication held: {s['hold_reason']}")
     return " · ".join(parts)

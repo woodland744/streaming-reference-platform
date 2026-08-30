@@ -1,5 +1,8 @@
 """Rollback with a publication hold, and pruning (U14; R29, KTD10)."""
 
+import json
+from datetime import timedelta
+
 import pytest
 
 from tests.runner.support import load_phase, pointer, states
@@ -28,6 +31,9 @@ def test_a_rollback_holds_publication_until_cleared(db, make_runner):
 
 
 def test_pruning_refuses_protected_generations(db, make_runner):
+    """The plan's rules (M6 review): never the published generation, the base of any run, one of
+    the `keep` most recently published, or one published in the last 15 minutes. Each refusal
+    names its rule; with the clock 16 minutes on, the unprotected run is pruned."""
     load_phase(db, "date-region-move", 1)
     runner = make_runner()
     first, _ = runner.one_shot()
@@ -37,9 +43,13 @@ def test_pruning_refuses_protected_generations(db, make_runner):
     runner.clear_hold()
     third, state = runner.one_shot("incremental")                    # published on base `first`
     assert state == "published"
-    for run_id, keep in ((third, 1), (first, 1), (second, 3)):         # published, base, recently published
-        with pytest.raises(ValueError, match="refusing to prune"):
+    for run_id, keep, rule in ((third, 0, "the published generation"), (first, 0, "the base of another run"),
+                               (second, 3, "one of the 3 most recently published"),
+                               (second, 2, "published in the last 15 minutes")):
+        with pytest.raises(ValueError, match=f"^refusing to prune: {rule}$"):
             runner.prune(run_id, keep)
+    later = runner.now() + timedelta(minutes=16)
+    runner.now = lambda: later
     rows = runner.prune(second, keep=2)
     assert rows > 0
     with db.connect() as su:
@@ -47,3 +57,27 @@ def test_pruning_refuses_protected_generations(db, make_runner):
         assert su.execute("SELECT run_id, rows FROM ops.prune_event").fetchall() == [(second, rows)]
     with pytest.raises(ValueError, match="pruned"):
         runner.rollback(second)
+
+
+def test_a_running_run_or_an_unfinished_replays_baseline_is_never_pruned(db, make_runner):
+    """A check run is never published and no run's base, so it is prunable, except while it is
+    running or while an unfinished replay names it as its mart baseline."""
+    load_phase(db, "date-region-move", 1)
+    runner = make_runner()
+    runner.one_shot()
+    checked, state = runner.check()
+    assert state == "checked"
+    with db.connect() as su:
+        su.execute("INSERT INTO ops.run_event (run_id, state) VALUES (%s, 'running')", (checked,))
+    with pytest.raises(ValueError, match="^refusing to prune: a running run$"):
+        runner.prune(checked)
+    with db.connect() as su:
+        su.execute("INSERT INTO ops.run_event (run_id, state) VALUES (%s, 'checked')", (checked,))
+        su.execute("INSERT INTO ops.replay (replay_id, topic, start_offsets, stop_offsets, contract_version, "
+                   "input_manifest, expected_boundary) VALUES ('r1', 't', '{}', '{}', 1, %s, %s)",
+                   ("0" * 64, json.dumps({"marts": {"run_id": checked}})))
+    with pytest.raises(ValueError, match="^refusing to prune: the mart baseline of an unfinished replay$"):
+        runner.prune(checked)
+    with db.connect() as su:
+        su.execute("UPDATE ops.replay SET outcome = '{\"status\": \"failed\"}' WHERE replay_id = 'r1'")
+    assert runner.prune(checked) > 0

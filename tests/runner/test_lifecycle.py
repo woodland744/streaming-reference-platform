@@ -97,9 +97,10 @@ def test_an_unchanged_manifest_records_no_change_and_no_generation(db, make_runn
     first, _ = runner.one_shot()
     calls = len(runner.dbt_calls)
     second, state = runner.one_shot("incremental")
-    assert state == "no_change" and pointer(db) == first and len(runner.dbt_calls) == calls
+    assert (second, state) == (None, "no_change") and pointer(db) == first and len(runner.dbt_calls) == calls
     with db.connect() as su:
         assert su.execute("SELECT count(*) FROM ops.publication").fetchone() == (1,)
+        assert su.execute("SELECT count(*) FROM ops.run").fetchone() == (1,)              # unsealed (KTD68)
 
 
 @pytest.mark.parametrize("abort_state", ["blocked_unresolved"])

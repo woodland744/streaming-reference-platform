@@ -71,7 +71,9 @@
 
 {# KTD9 incremental and backfill builds (KTD61): the rows of `computed` whose key is affected,
    plus every other row of the base run copied unchanged under this run. In full mode, all of
-   `computed`. `key` is an SQL expression over the model's columns, compared as text. #}
+   `computed`. `key` is an SQL expression over the model's columns, compared as text and
+   null-safely (a mart group whose region is NULL has a NULL key, which IN and NOT IN would drop
+   from both sides). #}
 {% macro carry_forward(computed, kind, key, affected='affected') %}
   {%- if build_mode() == 'full' -%}
     {{ computed }}
@@ -83,11 +85,14 @@
       {%- endfor -%}
     {%- endif -%}
     with computed as ({{ computed }}),
-    keys as (select a.key from {{ ref(affected) }} as a where a.run_id = {{ run_id() }} and a.kind = '{{ kind }}')
-    select c.* from computed as c where ({{ key }})::text in (select key from keys)
+    keys as (select a.key as affected_key from {{ ref(affected) }} as a
+             where a.run_id = {{ run_id() }} and a.kind = '{{ kind }}')
+    select c.* from computed as c
+    where exists (select 1 from keys as k where k.affected_key is not distinct from ({{ key }})::text)
     union all
     select {{ run_id() }} as run_id{% for c in cols %}, b.{{ c }}{% endfor %}
     from {{ this }} as b
-    where b.run_id = {{ base_run_id() }} and ({{ key }})::text not in (select key from keys)
+    where b.run_id = {{ base_run_id() }}
+      and not exists (select 1 from keys as k where k.affected_key is not distinct from ({{ key }})::text)
   {%- endif -%}
 {% endmacro %}
