@@ -17,9 +17,11 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -207,14 +209,26 @@ class Runner:
                 self.sleep(BACKOFF_S[attempt - 1])
         raise Abort("failed", "transient_exhausted", f"{name}: {failure.detail[:200]}")
 
-    def dbt(self, run_id, select, base_run_id=None, build_mode="full", interval=None, deadline=None):
+    @contextmanager
+    def work_space(self):
+        """dbt's target and log directory for one run: the caller's work_dir, or a temporary
+        directory removed when the run ends (a service would otherwise leave one per tick)."""
+        if self.work_dir:
+            yield Path(self.work_dir)
+            return
+        work = Path(tempfile.mkdtemp(prefix="srp-runner-"))
+        try:
+            yield work
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def dbt(self, run_id, select, work, base_run_id=None, build_mode="full", interval=None, deadline=None):
         """dbt build of `select` for the run, as a subprocess bounded by the run's wall clock."""
         dbt_vars = {"run_id": run_id, "build_mode": build_mode}
         if base_run_id:
             dbt_vars["base_run_id"] = base_run_id
         if interval:
             dbt_vars["interval_from"], dbt_vars["interval_to"] = (d.isoformat() for d in interval)
-        work = Path(self.work_dir or tempfile.mkdtemp(prefix="srp-runner-"))
         args = ["dbt", "build", "--project-dir", str(PROJECT), "--profiles-dir", str(PROJECT / "profiles"),
                 "--target-path", str(work / "target"), "--log-path", str(work / "logs"),
                 "--vars", json.dumps(dbt_vars), "--select", *select.split(), "--indirect-selection", "cautious",
@@ -274,7 +288,7 @@ class Runner:
         publish it is a check run (KTD64): it builds and validates, skips the freshness gate and
         the no_change comparison, which only gate publication, and ends checked."""
         deadline = time.monotonic() + WALL_CLOCK_S
-        with self.connect() as conn:
+        with self.connect() as conn, self.work_space() as work:
             base = pointer(conn)
             if build_mode != "full" and base is None:
                 raise ValueError(f"a {build_mode} run needs a published base")
@@ -295,9 +309,9 @@ class Runner:
                     raise Abort("no_change", detail=f"the manifest equals {base}'s")
                 dbt_base = base if build_mode != "full" else None
                 self.stage(conn, run_id, "facts", digest,
-                           lambda: self.dbt(run_id, FACTS, dbt_base, build_mode, interval, deadline))
+                           lambda: self.dbt(run_id, FACTS, work, dbt_base, build_mode, interval, deadline))
                 self.stage(conn, run_id, "marts", digest,
-                           lambda: self.dbt(run_id, MARTS, dbt_base, build_mode, interval, deadline))
+                           lambda: self.dbt(run_id, MARTS, work, dbt_base, build_mode, interval, deadline))
                 self.stage(conn, run_id, "validate", digest, lambda: self.validate(conn, run_id))
                 if not publish:
                     self.record_state(conn, run_id, "checked")

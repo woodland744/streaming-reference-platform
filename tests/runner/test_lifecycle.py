@@ -114,3 +114,39 @@ def test_a_fixture_run_with_unresolved_keys_is_blocked_and_the_prior_generation_
     assert state == abort_state and pointer(db) == first
     with db.connect() as su:
         assert su.execute("SELECT count(*) FROM wh.unresolved_keys WHERE run_id = %s", (blocked,)).fetchone()[0] == 2
+
+
+def test_a_runner_without_a_work_dir_leaves_no_temporary_directory(db, make_runner, tmp_path, monkeypatch):
+    """The service runs with no work_dir: each run's dbt target and logs go to one temporary
+    directory that is removed when the run ends, failed runs included. Control: with a work_dir,
+    the caller's directory is used and kept."""
+    import tempfile
+
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    load_phase(db, "fee-reversal", 1)
+    runner = make_runner()
+    runner.work_dir = None
+    seen = []
+
+    def look(run_id, attempt):
+        seen.append(sorted(p.name for p in temp.iterdir()))
+
+    runner.hooks = {"marts": look}
+    first, state = runner.one_shot()
+    assert state == "published"
+
+    def fail(run_id, attempt):
+        raise core.StageError("contract", "planted")
+
+    runner.hooks = {"marts": fail}
+    _, state = runner.one_shot("full", rebuild=True)
+    assert state == "failed"
+    assert len(seen) == 1 and len(seen[0]) == 1 and seen[0][0].startswith("srp-runner-")
+    assert list(temp.iterdir()) == []
+    kept = tmp_path / "kept"
+    runner.work_dir, runner.hooks = kept, {}
+    _, state = runner.one_shot("full", rebuild=True)
+    assert state == "published" and (kept / "target").is_dir() and list(temp.iterdir()) == []
+

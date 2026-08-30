@@ -52,6 +52,12 @@ control reversal-not-grouped booking-analytics/dbt/models/runner/affected.sql \
   tests/runner/test_equivalence.py::test_live_mode_equivalence_with_an_unresolved_fee_and_a_staged_reversal \
   'assert outputs["incremental_with_retry"][table] == outputs["full_rebuild"][table], (name, table, "incremental")'
 
+control work-dir-kept warehouse-runner/runner/core.py \
+  '            shutil.rmtree(work, ignore_errors=True)' \
+  '            pass' \
+  tests/runner/test_lifecycle.py::test_a_runner_without_a_work_dir_leaves_no_temporary_directory \
+  'assert list(temp.iterdir()) == []'
+
 # U15: schedule, freshness, status, reconciliation
 control no-own-run-skips warehouse-runner/runner/schedule.py \
   'while due <= finished and' \
