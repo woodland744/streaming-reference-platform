@@ -150,3 +150,23 @@ def test_a_runner_without_a_work_dir_leaves_no_temporary_directory(db, make_runn
     _, state = runner.one_shot("full", rebuild=True)
     assert state == "published" and (kept / "target").is_dir() and list(temp.iterdir()) == []
 
+
+def test_every_run_scoped_table_is_indexed_by_run(db, make_runner):
+    """KTD67: each wh table holds every retained generation and is read and replaced by run_id, so
+    the materialization indexes run_id once; a second build of the same tables adds none."""
+    load_phase(db, "fee-reversal", 1)
+    runner = make_runner()
+    runner.one_shot()
+
+    def indexes():
+        with db.connect() as su:
+            return sorted(su.execute(
+                "SELECT tablename, indexdef FROM pg_indexes WHERE schemaname = 'wh'").fetchall())
+
+    first = indexes()
+    with db.connect() as su:
+        tables = core.run_tables(su)
+    assert [t for t, _ in first] == tables and len(tables) > 10
+    assert all(d.endswith(f"wh.{t} USING btree (run_id)") for t, d in first), first
+    runner.one_shot("full", rebuild=True)
+    assert indexes() == first

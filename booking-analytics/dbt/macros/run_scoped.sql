@@ -3,7 +3,9 @@
    incremental materialization stages through a temporary table, which no login role may create
    (KTD44), so this one does without. Before replacing rows it compares the model's columns, names
    and types in order, with the table's, through a throwaway view of the model, and fails on any
-   difference: an INSERT would otherwise cast a changed type silently. #}
+   difference: an INSERT would otherwise cast a changed type silently. Every table gets an index on
+   run_id once (KTD67): the delete, this_run() and the carried rows of the base run all select by
+   run, and a table holds every retained generation. #}
 {% materialization run_scoped, adapter='postgres' %}
   {%- set target_relation = this.incorporate(type='table') -%}
   {%- set existing = load_cached_relation(this) -%}
@@ -37,6 +39,14 @@
   {% call statement('main') -%}
     {{ build_sql }}
   {%- endcall %}
+  {%- set index_name = this.identifier ~ '_run_id' -%}
+  {%- set indexed = run_query("select 1 from pg_catalog.pg_indexes where schemaname = '" ~ this.schema
+                              ~ "' and indexname = '" ~ index_name ~ "'") -%}
+  {%- if indexed.rows | length == 0 %}
+  {% call statement('run_id_index') -%}
+    create index {{ adapter.quote(index_name) }} on {{ target_relation }} (run_id)
+  {%- endcall %}
+  {%- endif %}
   {{ run_hooks(post_hooks, inside_transaction=True) }}
   {% do adapter.commit() %}
   {{ run_hooks(post_hooks, inside_transaction=False) }}

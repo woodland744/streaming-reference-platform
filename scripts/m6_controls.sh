@@ -58,6 +58,12 @@ control work-dir-kept warehouse-runner/runner/core.py \
   tests/runner/test_lifecycle.py::test_a_runner_without_a_work_dir_leaves_no_temporary_directory \
   'assert list(temp.iterdir()) == []'
 
+control no-run-id-index booking-analytics/dbt/macros/run_scoped.sql \
+  '  {%- if indexed.rows | length == 0 %}' \
+  '  {%- if false %}' \
+  tests/runner/test_lifecycle.py::test_every_run_scoped_table_is_indexed_by_run \
+  'assert [t for t, _ in first] == tables and len(tables) > 10'
+
 # U15: schedule, freshness, status, reconciliation
 control no-own-run-skips warehouse-runner/runner/schedule.py \
   'while due <= finished and' \
