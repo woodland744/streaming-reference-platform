@@ -11,10 +11,16 @@ controls_setup m6-controls
 
 # U13/U14: the runner
 control no-transient-retry warehouse-runner/runner/core.py \
-  'category = "transient" if any(t in text.lower() for t in TRANSIENT_TEXT) else "semantic"' \
-  'category = "semantic"' \
+  'return "transient" if any(t in text.lower() for t in TRANSIENT_TEXT) else "semantic"' \
+  'return "semantic"' \
   tests/runner/test_retry_abandon.py::test_a_terminated_connection_during_marts_succeeds_on_attempt_2 \
   'assert terminated and state == "published"'
+
+control closed-connection-semantic warehouse-runner/runner/core.py \
+  '                  "connection already closed")' \
+  '                  )' \
+  tests/runner/test_retry_abandon.py::test_dbt_failures_are_transient_by_their_text \
+  'assert got == ["transient", "transient", "transient", "semantic", "semantic"]'
 
 control sqlstate-not-transient warehouse-runner/runner/core.py \
   'return "transient" if code.startswith(TRANSIENT_SQLSTATE_CLASSES) else "contract"' \

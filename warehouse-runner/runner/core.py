@@ -34,9 +34,12 @@ REPO = Path(__file__).resolve().parents[2]
 PROJECT = REPO / "booking-analytics" / "dbt"
 LOCK_KEY = 0x5352505F52554E  # "SRP_RUN": the one advisory lock of the warehouse writer
 TRANSIENT_SQLSTATE_CLASSES = ("08", "40001", "40P01", "57P0")
+# A dbt failure reaches the runner only as text. "connection already closed" is psycopg2's error
+# when dbt reuses a connection the server terminated between statements.
 TRANSIENT_TEXT = ("terminating connection", "server closed the connection", "connection to server",
                   "could not connect", "deadlock detected", "could not serialize", "connection refused",
-                  "the database system is shutting down", "the database system is starting up")
+                  "the database system is shutting down", "the database system is starting up",
+                  "connection already closed")
 MAX_ATTEMPTS = 3
 BACKOFF_S = (1, 2)            # before attempts 2 and 3
 WALL_CLOCK_S = 600            # a run that has not finished after 10 minutes is aborted
@@ -98,6 +101,12 @@ def run_tables(conn):
         "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t "
         "USING (table_schema, table_name) WHERE c.table_schema = 'wh' AND c.column_name = 'run_id' "
         "AND t.table_type = 'BASE TABLE' ORDER BY 1")]
+
+
+def classify_text(text):
+    """transient when a dbt failure's text names a lost connection, a conflict or a restart, else
+    semantic."""
+    return "transient" if any(t in text.lower() for t in TRANSIENT_TEXT) else "semantic"
 
 
 def logical_output(conn, run_id):
@@ -247,8 +256,7 @@ class Runner:
         if results.exists():
             data = json.loads(results.read_bytes())
             text = " ".join(str(r.get("message")) for r in data.get("results", ()) if r.get("status") not in ("success", "pass")) or text
-        category = "transient" if any(t in text.lower() for t in TRANSIENT_TEXT) else "semantic"
-        raise StageError(category, text.strip()[:500] or f"dbt exited {proc.returncode}")
+        raise StageError(classify_text(text), text.strip()[:500] or f"dbt exited {proc.returncode}")
 
     # --------------------------------------------------------------------------- a run
     def fresh(self, conn):

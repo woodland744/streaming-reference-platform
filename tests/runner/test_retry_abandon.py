@@ -9,6 +9,8 @@ import sys
 import threading
 import time
 
+import psycopg
+
 from tests.runner.support import REPO, load_phase, logical, pointer, states
 
 
@@ -26,9 +28,12 @@ def test_a_terminated_connection_during_marts_succeeds_on_attempt_2(db, make_run
             deadline = time.monotonic() + 120
             with db.connect() as su:
                 while time.monotonic() < deadline and not stop.is_set():
-                    hit = su.execute("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE "
-                                     "usename = 'warehouse_runner' AND application_name <> 'srp-runner' "
-                                     "AND datname = current_database()").fetchone()[0]
+                    try:
+                        hit = su.execute("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE "
+                                         "usename = 'warehouse_runner' AND application_name <> 'srp-runner' "
+                                         "AND datname = current_database()").fetchone()[0]
+                    except psycopg.OperationalError:
+                        return                     # the test ended and its database is being dropped
                     if hit:
                         terminated.append(hit)
                     time.sleep(0.02)
@@ -36,7 +41,11 @@ def test_a_terminated_connection_during_marts_succeeds_on_attempt_2(db, make_run
 
     runner = make_runner(hooks={"marts": terminate_dbt}, sleep=lambda s: None)
     run_id, state = runner.one_shot()
-    assert terminated and state == "published"
+    stop.set()
+    with db.connect() as su:
+        stages = su.execute("SELECT stage, attempt, status, error_category, error_detail FROM ops.stage "
+                            "WHERE run_id = %s ORDER BY stage_id", (run_id,)).fetchall()
+    assert terminated and state == "published", (terminated, state, stages)
     with db.connect() as su:
         marts = su.execute("SELECT attempt, status, error_category FROM ops.stage WHERE run_id = %s AND stage = 'marts' "
                            "ORDER BY attempt", (run_id,)).fetchall()
@@ -98,3 +107,20 @@ def test_database_errors_are_transient_by_sqlstate_class(db):
             assert core.classify(exc) == "contract" and exc.diag.sqlstate == "22012"
         else:
             raise AssertionError("1/0 did not fail")
+
+
+def test_dbt_failures_are_transient_by_their_text():
+    """A dbt failure is classified by its text: a connection the server terminated, whether dbt
+    reports it from the statement or as "connection already closed" when it reuses the connection
+    (seen in the M6 timing runs, 1 in about 20), is transient; a failing test or a compile error
+    is semantic."""
+    from tests.runner.support import core
+
+    esc = chr(27)
+    texts = [f"{esc}[0m04:23:01  [{esc}[31mERROR{esc}[0m]: Encountered an error:\nRuntime Error\n  connection already closed",
+             "Database Error in model fct_booking\n  terminating connection due to administrator command",
+             "server closed the connection unexpectedly",
+             "Got 2 results, configured to fail if != 0",
+             "Compilation Error in model mart_booking_daily"]
+    got = [core.classify_text(t) for t in texts]
+    assert got == ["transient", "transient", "transient", "semantic", "semantic"]
