@@ -47,6 +47,7 @@ WALL_CLOCK_S = 600            # a run that has not finished after 10 minutes is 
 LOCK_WAIT_S = 120             # one-shot and backfill modes wait this long for the lock
 FRESHNESS_S = 120             # live mode: the newest accepted event must be at most this old
 PRUNE_RECENT_MIN = 15         # a generation published this recently is never pruned
+FAILED_KEEP_DAYS = 7          # a failed run's outputs are kept this long for diagnosis
 FACTS = "path:models/staging path:models/history path:models/facts path:models/runner/affected.sql"
 MARTS = "path:models/runner/affected_group.sql path:models/marts path:models/published"
 
@@ -449,9 +450,10 @@ class Runner:
 
     def protection(self, conn, run_id, keep):
         """Why pruning must keep run_id (KTD10, the plan's retention rules, KTD69, KTD71), or None:
-        the published generation or its base, a running run or a running run's base, the mart
-        baseline of an unfinished replay, one of the `keep` most recently published, or one
-        published in the last 15 minutes. A finished run's base is not kept for that alone."""
+        the published generation or its base, a running run or a running run's base, a failed run
+        younger than 7 days, the mart baseline of an unfinished replay, one of the `keep` most
+        recently published, or one published in the last 15 minutes. A finished run's base is not
+        kept for that alone."""
         current = pointer(conn)
         if run_id == current:
             return "the published generation"
@@ -464,6 +466,10 @@ class Runner:
         if conn.execute("SELECT 1 FROM ops.run_meta WHERE base_run_id = %s AND run_id = ANY(%s)",
                         (run_id, running)).fetchone():
             return "the base of a running run"
+        if conn.execute("SELECT 1 FROM (SELECT DISTINCT ON (run_id) run_id, state, at FROM ops.run_event "
+                        "WHERE run_id = %s ORDER BY run_id, event_id DESC) AS l "
+                        "WHERE state = 'failed' AND at > %s", (run_id, self.now() - timedelta(days=FAILED_KEEP_DAYS))).fetchone():
+            return f"a failed run younger than {FAILED_KEEP_DAYS} days"
         if conn.execute("SELECT 1 FROM ops.replay WHERE outcome IS NULL "
                         "AND expected_boundary -> 'marts' ->> 'run_id' = %s", (run_id,)).fetchone():
             return "the mart baseline of an unfinished replay"

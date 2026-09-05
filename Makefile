@@ -19,16 +19,16 @@ RAW := docs/evidence/raw
 STAMP := $(shell date -u +%Y%m%dT%H%M%SZ)
 FACTS ?= $(RAW)/facts-$(STAMP)
 DEMO_PROFILES := --profile core --profile analytics --profile ops
-NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
 	evidence-header ci ci-steps lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario \
-	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-timing m6-timing-steps m6-controls m6-controls-steps monitoring-check monitoring-check-steps slo-run-steps m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
+	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-timing m6-timing-steps m6-controls m6-controls-steps monitoring-check monitoring-check-steps slo-run-steps benchmark-query-steps m7-controls m7-controls-steps m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
 	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
-	@echo "build up up-core down check-compose test-py test-java test-host evidence-header ci lock"
+	@echo "demo verify scenario analytics-demo warehouse-run warehouse-backfill benchmark-query slo-run monitoring-check down"
+	@echo "build up up-core check-compose test-py test-java test-host ci analytics-oracle dbt-build test-dashboard pytest"
 
 # The flink-job image copies flink/target/lib, so the job jar is built first.
 build: job-jar
@@ -253,5 +253,52 @@ slo-run-steps: stop-extras up-core facts
 	$(EXCLUSIVE) --starts "$(M7_STARTS)" live-reference -- bash scripts/live_run.sh reference
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) CHECKS="--check slo-run-executed=passed"
 
-dbt-build test-dashboard demo verify analytics-demo benchmark-query:
-	$(NOT_YET)
+# M7 (U18): the R38 query experiment over the seeded 500,000-event dataset, in a database of its
+# own, results under docs/evidence/raw/m7/benchmark-<stamp>/ (QUERY=booking_by_region|fee_trend
+# for one query). The dataset hash must match database/experiments/benchmark.json.
+benchmark-query:
+	$(RUN_PROJECT) benchmark benchmark-query-steps QUERY="$(QUERY)"
+
+benchmark-query-steps: stop-extras up-core facts
+	$(EXCLUSIVE) benchmark-query -- $(DEV) python scripts/benchmark_query.py docs/evidence/raw/m7/benchmark-$(STAMP) \
+		$(if $(QUERY),--query $(QUERY))
+	$(EXCLUSIVE) benchmark-render -- $(DEV) python scripts/render_benchmark.py docs/evidence/raw/m7/benchmark-$(STAMP)
+	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) CHECKS="--check benchmark-query=passed"
+
+# U19 (R39): the documented path. demo builds the images and leaves the demo combination
+# running with a live stream and a published generation (make down removes it). verify stops the
+# interactive stack (its volumes stay) and runs the deterministic suites and the scenario matrix,
+# each in a run project of its own. analytics-demo loads one fixture scenario (ANALYTICS_SCENARIO)
+# into the interactive stack's booking database, publishes it and starts the business dashboard.
+DEMO_STARTS := warehouse-runner dashboard prometheus grafana producer
+ANALYTICS_SCENARIO ?= mixed-currency
+demo: build up-core
+	$(EXCLUSIVE) --starts "$(DEMO_STARTS)" demo -- bash scripts/demo.sh
+
+verify:
+	$(COMPOSE) --profile '*' stop
+	$(MAKE) ci
+	$(MAKE) analytics-oracle
+	$(MAKE) scenarios-evidence
+	$(MAKE) scenario SCENARIO=scheduled
+
+# M7 mutation controls in a scratch clone (scripts/m7_controls.sh).
+m7-controls:
+	$(RUN_PROJECT) m7 m7-controls-steps
+
+m7-controls-steps: stop-extras up-core
+	$(EXCLUSIVE) m7-controls -- bash scripts/m7_controls.sh
+
+# The plan's verification table names these two: every analytics scenario built with dbt (its
+# tests included) against the oracle, and the dashboard AppTests.
+dbt-build:
+	$(MAKE) analytics-oracle
+
+test-dashboard:
+	$(MAKE) pytest ARGS="tests/dashboard"
+
+analytics-demo: up-core
+	$(EXCLUSIVE) analytics-demo -- $(DEV) sh -c 'python database/migrate.py && python -m loader.load $(ANALYTICS_SCENARIO)'
+	$(MAKE) warehouse-run INPUT=fixture
+	$(EXCLUSIVE) --starts dashboard analytics-demo-dashboard -- $(COMPOSE) --profile analytics up -d --wait dashboard
+	@echo "analytics-demo: $(ANALYTICS_SCENARIO) published; dashboard at http://127.0.0.1:$${DC_DASHBOARD_PORT:-18501}"

@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.runner.support import load_phase, pointer, states
+from tests.runner.support import core, load_phase, pointer, states
 
 
 def test_a_rollback_holds_publication_until_cleared(db, make_runner):
@@ -111,3 +111,23 @@ def test_an_old_generation_of_a_finished_incremental_chain_can_be_pruned(db, mak
     assert runner.prune(b, keep=0) > 0 and runner.prune(a, keep=0) > 0
     with db.connect() as su:
         assert [r for (r,) in su.execute("SELECT run_id FROM ops.prune_event ORDER BY event_id")] == [b, a]
+
+
+def test_a_failed_run_is_kept_for_seven_days(db, make_runner):
+    """The plan's retention decision: a failed run's outputs stay at least 7 days for diagnosis."""
+    load_phase(db, "date-region-move", 1)
+    runner = make_runner()
+    runner.one_shot()
+
+    def fail(run_id, attempt):
+        raise core.StageError("contract", "planted")
+
+    runner.hooks = {"marts": fail}
+    failed, state = runner.one_shot("full", rebuild=True)
+    assert state == "failed"
+    runner.hooks = {}
+    with pytest.raises(ValueError, match="^refusing to prune: a failed run younger than 7 days$"):
+        runner.prune(failed)
+    later = runner.now() + timedelta(days=7, minutes=1)
+    runner.now = lambda: later
+    assert runner.prune(failed) > 0

@@ -1,0 +1,14 @@
+{
+  "description": "R38 query experiment (U18, KTD73): the seeded dataset, the two queries with fixed parameters, and the repetitions. The dataset SHA-256 covers the generated events, dimensions and fee entries; scripts/benchmark_query.py refuses to report when it differs.",
+  "seed": 41,
+  "events": 500000,
+  "dataset_sha256": "a3173c3183b3fa491291873ee939c1598efc79bbb08a9e237b1690d126c1d0b7",
+  "cold_runs": 5,
+  "warm_runs": 20,
+  "queries": {
+    "booking_by_region": {"sql": "detail", "date_from": "2026-09-01", "date_to": "2026-09-01", "currency": "EUR",
+                          "regions": ["north", "south"], "extra": {"row_limit": 1000}},
+    "fee_trend": {"sql": "daily_trend_fee", "date_from": "2026-09-01", "date_to": "2026-09-05", "currency": "EUR",
+                  "regions": null}
+  }
+}

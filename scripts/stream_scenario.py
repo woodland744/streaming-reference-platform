@@ -30,7 +30,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from producer import canonical, credentials, scenarios, topics  # noqa: E402
 
-DB_PREFIXES = ("srp_stream_", "srp_loader_")
+DB_PREFIXES = ("srp_stream_", "srp_loader_", "srp_bench_")   # srp_bench_: the query experiment (U18)
 TOPIC_PREFIX = "booking-"
 
 

@@ -28,5 +28,12 @@ control database-accepts-missing-region database/migrations/0015_dimension_attri
   "tests/db/test_dimension_attributes.py::test_the_database_refuses_a_direct_insert_without_the_attribute[property-attributes0]" \
   'with pytest.raises(psycopg.errors.CheckViolation):'
 
+# Retention: a failed run is kept 7 days
+control prune-a-young-failed-run warehouse-runner/runner/core.py \
+  '            return f"a failed run younger than {FAILED_KEEP_DAYS} days"' \
+  '            return None' \
+  tests/runner/test_rollback_prune.py::test_a_failed_run_is_kept_for_seven_days \
+  'with pytest.raises(ValueError, match="^refusing to prune: a failed run younger than 7 days$"):'
+
 [ "$failures" -eq 0 ] || { echo "m7_controls: $failures control(s) did not fail as required" >&2; exit 1; }
 echo "m7_controls: passed ($out)"
