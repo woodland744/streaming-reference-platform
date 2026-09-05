@@ -113,8 +113,9 @@ echo "live_run $mode: monitoring check exit $monitoring"
 wait "$producer_pid"
 producer_pid=""
 if [ "$mode" = reference ]; then
-  runner=$(compose ps -q warehouse-runner)
-  # the sampler exits after its 30th sample, and the service with it
+  # -a: the service has usually exited already (the sampler ends after its 30th sample)
+  runner=$(compose ps -aq warehouse-runner)
+  [ -n "$runner" ] || { echo "live_run: no warehouse-runner container" >&2; exit 1; }
   timeout 600 docker wait "$runner" > "$out/runner-exit.txt"
   ops_started=0
   compose logs --no-color "${OPS[@]}" > "$out/ops.log" 2>&1
