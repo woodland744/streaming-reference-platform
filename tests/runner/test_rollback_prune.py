@@ -31,9 +31,9 @@ def test_a_rollback_holds_publication_until_cleared(db, make_runner):
 
 
 def test_pruning_refuses_protected_generations(db, make_runner):
-    """The plan's rules (M6 review): never the published generation, the base of any run, one of
-    the `keep` most recently published, or one published in the last 15 minutes. Each refusal
-    names its rule; with the clock 16 minutes on, the unprotected run is pruned."""
+    """The plan's rules (M6 review; bases narrowed in KTD71): never the published generation, its
+    base, one of the `keep` most recently published, or one published in the last 15 minutes.
+    Each refusal names its rule; with the clock 16 minutes on, the unprotected run is pruned."""
     load_phase(db, "date-region-move", 1)
     runner = make_runner()
     first, _ = runner.one_shot()
@@ -43,7 +43,7 @@ def test_pruning_refuses_protected_generations(db, make_runner):
     runner.clear_hold()
     third, state = runner.one_shot("incremental")                    # published on base `first`
     assert state == "published"
-    for run_id, keep, rule in ((third, 0, "the published generation"), (first, 0, "the base of another run"),
+    for run_id, keep, rule in ((third, 0, "the published generation"), (first, 0, "the published generation's base"),
                                (second, 3, "one of the 3 most recently published"),
                                (second, 2, "published in the last 15 minutes")):
         with pytest.raises(ValueError, match=f"^refusing to prune: {rule}$"):
@@ -81,3 +81,33 @@ def test_a_running_run_or_an_unfinished_replays_baseline_is_never_pruned(db, mak
     with db.connect() as su:
         su.execute("UPDATE ops.replay SET outcome = '{\"status\": \"failed\"}' WHERE replay_id = 'r1'")
     assert runner.prune(checked) > 0
+
+
+def test_an_old_generation_of_a_finished_incremental_chain_can_be_pruned(db, make_runner):
+    """KTD71: being a finished run's base no longer protects a run. In the chain A <- B <- C <- D
+    with D published and 16 minutes passed, A and B are pruned, while D's base C is refused. A
+    finished run's base becomes protected again while that run is running."""
+    load_phase(db, "date-region-move", 1)
+    runner = make_runner()
+    a, _ = runner.one_shot()
+    load_phase(db, "date-region-move", 2)
+    b, _ = runner.one_shot("incremental")
+    c, _ = runner.one_shot("full", rebuild=True)
+    d, state = runner.one_shot("full", rebuild=True)
+    assert state == "published" and pointer(db) == d
+    with db.connect() as su:
+        bases = dict(su.execute("SELECT run_id, base_run_id FROM ops.run_meta").fetchall())
+    assert (bases[b], bases[c], bases[d]) == (a, b, c)
+    later = runner.now() + timedelta(minutes=16)
+    runner.now = lambda: later
+    with pytest.raises(ValueError, match="^refusing to prune: the published generation's base$"):
+        runner.prune(c, keep=0)
+    with db.connect() as su:
+        su.execute("INSERT INTO ops.run_event (run_id, state) VALUES (%s, 'running')", (c,))
+    with pytest.raises(ValueError, match="^refusing to prune: the base of a running run$"):
+        runner.prune(b, keep=0)
+    with db.connect() as su:
+        su.execute("INSERT INTO ops.run_event (run_id, state) VALUES (%s, 'published')", (c,))
+    assert runner.prune(b, keep=0) > 0 and runner.prune(a, keep=0) > 0
+    with db.connect() as su:
+        assert [r for (r,) in su.execute("SELECT run_id FROM ops.prune_event ORDER BY event_id")] == [b, a]

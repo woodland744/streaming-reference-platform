@@ -192,6 +192,18 @@ def test_fee_inputs_are_well_formed(name):
             assert f["entry_type"] == "reversal" and f["fee_minor"] < 0 and f["reversed_entry_id"]
 
 
+@pytest.mark.parametrize("name", ANALYTICS)
+def test_dimension_revisions_carry_their_required_attributes(name):
+    """The loader rejects a revision without its required attribute (KTD70), so no fixture may
+    rely on one: every fixture revision would enter source as written."""
+    required = canonical.parse((REPO / "contracts/dimension-attributes.json").read_bytes(),
+                               canonical.MAX_FILE_BYTES)["required"]
+    for d in scenarios.load_analytics(name, "dimensions")["revisions"]:
+        for attribute in required[d["dimension_name"]]:
+            value = d["attributes"].get(attribute)
+            assert isinstance(value, str) and value != "", (name, d["natural_key"], d["revision"], attribute)
+
+
 # --------------------------------------------------------------------------- hashes and doc
 def run_fixture_hash(lc_all, tz):
     env = {**os.environ, "LC_ALL": lc_all, "LANG": lc_all, "TZ": tz}

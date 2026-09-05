@@ -40,11 +40,17 @@ control prune-recently-published warehouse-runner/runner/core.py \
   tests/runner/test_rollback_prune.py::test_pruning_refuses_protected_generations \
   'with pytest.raises(ValueError, match=f"^refusing to prune: {rule}$")'
 
-control prune-a-base warehouse-runner/runner/core.py \
-  '            return "the base of another run"' \
+control prune-the-published-base warehouse-runner/runner/core.py \
+  '            return "the published generation'\''s base"' \
   '            return None' \
   tests/runner/test_rollback_prune.py::test_pruning_refuses_protected_generations \
   'with pytest.raises(ValueError, match=f"^refusing to prune: {rule}$")'
+
+control prune-a-running-runs-base warehouse-runner/runner/core.py \
+  '            return "the base of a running run"' \
+  '            return None' \
+  tests/runner/test_rollback_prune.py::test_an_old_generation_of_a_finished_incremental_chain_can_be_pruned \
+  'with pytest.raises(ValueError, match="^refusing to prune: the base of a running run$")'
 
 control prune-a-running-run warehouse-runner/runner/core.py \
   '            return "a running run"' \

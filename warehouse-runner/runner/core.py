@@ -448,18 +448,25 @@ class Runner:
             self.set_hold(conn, False, reason)
 
     def protection(self, conn, run_id, keep):
-        """Why pruning must keep run_id (KTD10, the plan's retention rules, KTD68), or None: the
-        published generation, a running run, the mart baseline of an unfinished replay, the base of
-        any run, one of the `keep` most recently published, or one published in the last 15 minutes."""
-        if run_id == pointer(conn):
+        """Why pruning must keep run_id (KTD10, the plan's retention rules, KTD69, KTD71), or None:
+        the published generation or its base, a running run or a running run's base, the mart
+        baseline of an unfinished replay, one of the `keep` most recently published, or one
+        published in the last 15 minutes. A finished run's base is not kept for that alone."""
+        current = pointer(conn)
+        if run_id == current:
             return "the published generation"
-        if run_id in running_runs(conn):
+        if conn.execute("SELECT 1 FROM ops.run_meta WHERE run_id = %s AND base_run_id = %s",
+                        (current, run_id)).fetchone():
+            return "the published generation's base"
+        running = running_runs(conn)
+        if run_id in running:
             return "a running run"
+        if conn.execute("SELECT 1 FROM ops.run_meta WHERE base_run_id = %s AND run_id = ANY(%s)",
+                        (run_id, running)).fetchone():
+            return "the base of a running run"
         if conn.execute("SELECT 1 FROM ops.replay WHERE outcome IS NULL "
                         "AND expected_boundary -> 'marts' ->> 'run_id' = %s", (run_id,)).fetchone():
             return "the mart baseline of an unfinished replay"
-        if conn.execute("SELECT 1 FROM ops.run_meta WHERE base_run_id = %s", (run_id,)).fetchone():
-            return "the base of another run"
         recent = [r for (r,) in conn.execute(
             "SELECT run_id FROM (SELECT DISTINCT ON (run_id) run_id, moved_at FROM ops.publication_event "
             "ORDER BY run_id, moved_at DESC) AS e ORDER BY moved_at DESC LIMIT %s", (keep,))]

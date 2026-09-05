@@ -9,6 +9,7 @@ Usage: python -m loader.load SCENARIO [--phase N] [--dsn DSN]
 import argparse
 import json
 import sys
+from pathlib import Path
 
 import psycopg
 
@@ -16,6 +17,9 @@ from database import migrate
 from producer import canonical, contract, scenarios
 
 ROLE = "loader"
+REQUIRED_ATTRIBUTES = canonical.parse(
+    (Path(__file__).resolve().parents[1] / "contracts/dimension-attributes.json").read_bytes(),
+    canonical.MAX_FILE_BYTES)["required"]
 
 
 def apply_bytes(conn, raw, source=ROLE):
@@ -34,10 +38,28 @@ def content_hash(entry):
     return canonical.sha256_hex(canonical.canonical_bytes({k: v for k, v in entry.items() if k != "phase"}))
 
 
+def missing_attribute(revision):
+    """True when a required attribute of the revision's dimension is not a non-empty string."""
+    attributes = revision["attributes"]
+    return any(not isinstance(attributes.get(a), str) or attributes.get(a) == ""
+               for a in REQUIRED_ATTRIBUTES.get(revision["dimension_name"], ()))
+
+
 def append_source(conn, revisions, entries):
     """Append dimension revisions and fee entries, in the order given (source commit order). An
-    identical re-load is a no-op."""
+    identical re-load is a no-op. A revision without a required attribute never enters source: it
+    is recorded in source.dimension_rejection (KTD70). Returns the rejections made by this call,
+    as (dimension, key, revision, reason)."""
+    rejected = []
     for d in revisions:
+        if missing_attribute(d):
+            conn.execute(
+                "INSERT INTO source.dimension_rejection (dimension_name, natural_key, revision, content_hash, reason) "
+                "VALUES (%s, %s, %s, %s, 'dimension_missing_attribute') "
+                "ON CONFLICT (dimension_name, natural_key, revision, content_hash) DO NOTHING",
+                (d["dimension_name"], d["natural_key"], d["revision"], content_hash(d)))
+            rejected.append((d["dimension_name"], d["natural_key"], d["revision"], "dimension_missing_attribute"))
+            continue
         conn.execute(
             "INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
             "recorded_at, attributes, content_hash) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s) "
@@ -51,6 +73,7 @@ def append_source(conn, revisions, entries):
             "ON CONFLICT (fee_entry_id, content_hash) DO NOTHING",
             (f["fee_entry_id"], f["booking_id"], f["property_id"], f["entry_type"], f["fee_minor"],
              f["currency"], f["effective_at"], f["reversed_entry_id"], content_hash(f)))
+    return rejected
 
 
 def load_source(conn, name, phase):

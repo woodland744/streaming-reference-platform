@@ -50,6 +50,13 @@ check refuses it. The Maven cache is an external volume that no teardown removes
 stack created before the owner label (KTD56) needs one `make down` (it removes its volumes):
 compose otherwise asks to recreate them, and `make up` stops rather than wait for an answer.
 
+## Contracts
+
+- `contracts/booking-envelope/v1.schema.json`: the booking event envelope, validated by Python and Java against shared vectors.
+- `contracts/reason-codes.json`: the closed reason-code sets. They are ingestion and contract (stream), fee and dimension (warehouse build), and source (loader).
+- `contracts/dimension-attributes.json`: each dimension's required attributes, which are `segment` for customer and `region` for property. A revision without its required attribute as a non-empty string is rejected at load with `dimension_missing_attribute`. It is recorded in `source.dimension_rejection` without its payload, and it never enters `source.dimension_revision`. The database refuses a direct insert too.
+- `contracts/currencies.json`: the currencies and their minor-unit exponents.
+
 ## Services and addresses
 
 Ports are bound to 127.0.0.1 and can be moved with the variables shown.
