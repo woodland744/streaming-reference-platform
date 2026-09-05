@@ -161,22 +161,29 @@ services:
     cpus: 0.40
     mem_limit: 512m
     memswap_limit: 512m
-    # The 60-second schedule (U15, KTD62). It mounts only the runner and the dbt project, both
-    # read-only (KTD58); dbt writes its target and logs to a temporary directory per run. The
-    # make targets and the scheduled scenario run its other commands in one-off containers.
+    # The 60-second schedule (U15, KTD62) and the SLO sampler (U17, KTD72), two processes under
+    # runner.service; Prometheus scrapes them on 9101 and 9102 (no host port). It mounts only the
+    # runner, the quality package and the dbt project, all read-only (KTD58); dbt writes its
+    # target and logs to a temporary directory per run. The make targets, the scheduled scenario
+    # and the live runs run its other commands in one-off containers.
     working_dir: /workspace/warehouse-runner
-    command: ["python", "-m", "runner.cli", "schedule", "--input", "live"]
+    command: ["python", "-m", "runner.service"]
     environment:
       TZ: UTC
       HOME: /tmp
+      PYTHONPATH: /workspace:/workspace/warehouse-runner
       DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
       SRP_DBNAME: "${SRP_DBNAME:-booking}"
       SRP_WAREHOUSE_RUNNER_PASSWORD: "${SRP_WAREHOUSE_RUNNER_PASSWORD:-warehouse_runner-local}"
+      SRP_SLO_WINDOW: "${SRP_SLO_WINDOW:-}"
+      SRP_SLO_WINDOW_ID: "${SRP_SLO_WINDOW_ID:-}"
+      SRP_SLO_FIRST_SAMPLE_AT: "${SRP_SLO_FIRST_SAMPLE_AT:-}"
     volumes:
       - ./warehouse-runner:/workspace/warehouse-runner:ro
+      - ./quality:/workspace/quality:ro
       - ./booking-analytics/dbt:/workspace/booking-analytics/dbt:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import runner.core"]
+      test: ["CMD", "python", "-c", "import runner.core, quality.sampler"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -258,6 +265,7 @@ services:
       - "127.0.0.1:${DC_GRAFANA_PORT:-13000}:3000"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
       interval: 10s
@@ -301,13 +309,16 @@ services:
       - ./booking-analytics/fixtures:/workspace/booking-analytics/fixtures:ro
       - ./contracts:/workspace/contracts:ro
 
-  # M7's probe has no code yet, so it mounts nothing of the repo and holds no password (KTD58).
+  # M7's probe runs the operations view's live checks (U16) against Prometheus and Grafana over
+  # HTTP: it mounts only that script and holds no password (KTD58).
   probe:
     <<: *python
     profiles: [tools]
     cpus: 0.20
     mem_limit: 256m
     memswap_limit: 256m
+    volumes:
+      - ./scripts/check_monitoring.py:/workspace/check_monitoring.py:ro
 
   dev:
     <<: *python

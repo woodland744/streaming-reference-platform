@@ -9,14 +9,19 @@ each emission's partition, offset, SHA-256 and delivery time, and the final emis
 Usage: python -m producer.produce SCENARIO --topic TOPIC [--manifest PATH|-]
        [--from-ref REF] [--to-ref REF]     only the emissions in [from, to) (KTD48 recovery steps)
        python -m producer.produce --generated SEED COUNT --topic TOPIC [--from-index I] [--to-index J]
+       [--live] [--pause-at I --pause-s S]
        [--bootstrap kafka:9092] [--dsn DSN] [--barrier-timeout 180]
+
+--live generates the events from the current time and sends each one at its emitted_at, so the
+stream runs at 5 events/s in real time (U17); --pause-at/--pause-s declare one injected pause.
+The manifest then records the start, the pause and every event ID.
 """
 
 import argparse
 import json
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 from confluent_kafka import Producer
@@ -50,8 +55,9 @@ def select(emissions, start=None, stop=None, key="ref"):
 
 
 def produce(name, bootstrap, topic, conninfo=None, barrier_timeout=180.0, emissions=None, barriers=None,
-            partitions=None):
-    """Send a scenario's emissions, or the given ones, in order. Returns the manifest."""
+            partitions=None, paced=False):
+    """Send a scenario's emissions, or the given ones, in order; paced, each at its emitted_at.
+    Returns the manifest."""
     s = scenarios.load(name) if emissions is None or barriers is None or partitions is None else None
     emissions = s["emissions"] if emissions is None else emissions
     barriers = s["barriers"] if barriers is None else barriers
@@ -75,13 +81,19 @@ def produce(name, bootstrap, topic, conninfo=None, barrier_timeout=180.0, emissi
             started = now()
             wait_for_window(conninfo, barriers[e["ref"]]["wait_for_window_start"], barrier_timeout)
             manifest["barriers"].append({"before": e["ref"], "waited_from": started, "released_at": now()})
+        if paced:
+            due = datetime.fromisoformat(e["event"]["emitted_at"]).timestamp() - time.time()
+            if due > 0:
+                producer.poll(0)
+                time.sleep(due)
         raw = scenarios.emission_bytes(e)
         key = e["event"]["booking_id"].encode() if "event" in e else None
         producer.produce(topic, value=raw, key=key, partition=e["partition"],
                          on_delivery=lambda err, msg, ref=e["ref"]: on_delivery(err, msg, ref))
         producer.poll(0)
         manifest["emissions"].append({"ref": e["ref"], "partition": e["partition"],
-                                      "sha256": canonical.sha256_hex(raw)})
+                                      "sha256": canonical.sha256_hex(raw),
+                                      **({"event_id": e["event"]["event_id"]} if "event" in e else {})})
     remaining = producer.flush(60)
     if remaining or errors:
         raise RuntimeError(f"delivery failed: {remaining} undelivered, errors {errors}")
@@ -104,15 +116,25 @@ def main(argv=None):
     parser.add_argument("--bootstrap", default="kafka:9092")
     parser.add_argument("--dsn", default="", help="database the job writes to, for barriers")
     parser.add_argument("--barrier-timeout", type=float, default=180.0)
+    parser.add_argument("--live", action="store_true", help="generated events from now, sent in real time")
+    parser.add_argument("--pause-at", type=int, help="index of the first event after the injected pause")
+    parser.add_argument("--pause-s", type=float, default=0.0)
     args = parser.parse_args(argv)
+    if (args.live or args.pause_at is not None) and not args.generated:
+        parser.error("--live and --pause-at need --generated")
     conninfo = psycopg.conninfo.make_conninfo(args.dsn, user=OBSERVER, password=credentials.password(OBSERVER))
     if args.generated:
         from producer import generator
 
         seed, count = args.generated
-        chosen = select(generator.generate(seed, count), args.from_index, args.to_index, key="index")
+        start = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=1) if args.live else generator.START
+        pause = None if args.pause_at is None else (args.pause_at, args.pause_s)
+        chosen = select(generator.generate(seed, count, start=start, pause=pause), args.from_index, args.to_index,
+                        key="index")
         manifest = produce(f"generated-{seed}-{count}", args.bootstrap, args.topic, conninfo,
-                           args.barrier_timeout, emissions=chosen, barriers=[], partitions=3)
+                           args.barrier_timeout, emissions=chosen, barriers=[], partitions=3, paced=args.live)
+        manifest["generated"] = {"seed": seed, "count": count, "start": start.isoformat(), "live": args.live,
+                                 "pause": None if pause is None else {"at": pause[0], "seconds": pause[1]}}
     else:
         if not args.scenario:
             parser.error("a scenario or --generated is required")

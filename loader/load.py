@@ -3,6 +3,7 @@ ingestion function as the Flink sink, one transaction per event in emission orde
 its dimension revisions and fee entries to the source tables.
 
 Usage: python -m loader.load SCENARIO [--phase N] [--dsn DSN]
+       python -m loader.load --generated-dimensions SEED [--dsn DSN]   the generator's dimensions (U17, U18)
 (connects as the `loader` role; the default DSN takes host and database from the PG* environment).
 """
 
@@ -105,11 +106,21 @@ def load(conn, name, phase=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("scenario", choices=scenarios.names())
+    parser.add_argument("scenario", nargs="?", choices=scenarios.names())
+    parser.add_argument("--generated-dimensions", type=int, metavar="SEED")
     parser.add_argument("--phase", type=int)
     parser.add_argument("--dsn", default="")
     args = parser.parse_args(argv)
+    if (args.scenario is None) == (args.generated_dimensions is None):
+        parser.error("give a scenario or --generated-dimensions SEED")
     with psycopg.connect(args.dsn, user=ROLE, password=migrate.role_password(ROLE), autocommit=True) as conn:
+        if args.generated_dimensions is not None:
+            from producer import generator
+
+            with conn.transaction():
+                rejected = append_source(conn, generator.dimensions(args.generated_dimensions), [])
+            print(f"generated dimensions appended, {len(rejected)} rejected")
+            return 1 if rejected else 0
         for ref, outcome, reason, collided in load(conn, args.scenario, args.phase):
             print(f"{ref}: {outcome}" + (f" {reason}" if reason else "") + (f" (collides with {collided})" if collided else ""))
     return 0

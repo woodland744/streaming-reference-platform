@@ -1,0 +1,9 @@
+# The operations dashboard (U16), provisioned read-only from monitoring/grafana/dashboards.
+apiVersion: 1
+providers:
+  - name: operations
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

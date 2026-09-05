@@ -23,7 +23,7 @@ NOT_YET = @echo "$@: not yet implemented" >&2; exit 2
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
 	evidence-header ci ci-steps lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario \
-	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-timing m6-timing-steps m6-controls m6-controls-steps m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
+	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-timing m6-timing-steps m6-controls m6-controls-steps monitoring-check monitoring-check-steps slo-run-steps m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
 	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
@@ -235,5 +235,21 @@ warehouse-backfill:
 	$(EXCLUSIVE) --starts warehouse-runner warehouse-backfill -- \
 		$(COMPOSE) run --rm --no-deps warehouse-runner python -m runner.cli backfill --from $(FROM) --to $(TO) --input $(INPUT)
 
-dbt-build test-dashboard slo-run demo verify analytics-demo benchmark-query:
+# M7 (U16, U17): live runs of the m7 combination in a run project of their own
+# (scripts/live_run.sh). monitoring-check streams 6 minutes and checks every Prometheus target and
+# Grafana panel from the probe; slo-run is the R37 30-minute reference run with its evaluation.
+M7_STARTS := warehouse-runner prometheus grafana producer probe
+monitoring-check:
+	$(RUN_PROJECT) live monitoring-check-steps
+
+monitoring-check-steps: stop-extras up-core
+	$(EXCLUSIVE) --starts "$(M7_STARTS)" live-monitoring -- bash scripts/live_run.sh monitoring
+
+slo-run:
+	$(RUN_PROJECT) live slo-run-steps
+
+slo-run-steps: stop-extras up-core
+	$(EXCLUSIVE) --starts "$(M7_STARTS)" live-reference -- bash scripts/live_run.sh reference
+
+dbt-build test-dashboard demo verify analytics-demo benchmark-query:
 	$(NOT_YET)

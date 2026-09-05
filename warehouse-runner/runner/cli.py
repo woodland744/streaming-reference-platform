@@ -3,8 +3,9 @@
   python -m runner.cli run [--mode full|incremental] [--input fixture|live] [--rebuild]
   python -m runner.cli backfill --from YYYY-MM-DD --to YYYY-MM-DD [--input ...]
   python -m runner.cli tick [--input ...]        one scheduled tick
-  python -m runner.cli schedule [--input ...] [--ticks N]
-                                                 the 60-second fixed-rate schedule (U15); N ticks, or forever
+  python -m runner.cli schedule [--input ...] [--ticks N] [--metrics-port P]
+                                                 the 60-second fixed-rate schedule (U15); N ticks, or forever;
+                                                 Prometheus metrics on port P (U16)
   python -m runner.cli rollback --to RUN_ID [--reason TEXT]
   python -m runner.cli clear-hold [--reason TEXT]
   python -m runner.cli prune --run RUN_ID [--keep N]
@@ -19,6 +20,8 @@ import os
 import sys
 import time
 from datetime import date
+
+import psycopg
 
 from runner import core, schedule
 
@@ -43,6 +46,7 @@ def main(argv=None):
             p.add_argument("--rebuild", action="store_true")
         if name == "schedule":
             p.add_argument("--ticks", type=int, help="stop after N ticks (a bounded run); default forever")
+            p.add_argument("--metrics-port", type=int, help="serve the runner's Prometheus metrics (U16)")
         if name == "backfill":
             p.add_argument("--from", dest="from_", type=date.fromisoformat, required=True)
             p.add_argument("--to", type=date.fromisoformat, required=True)
@@ -71,7 +75,21 @@ def main(argv=None):
         elif args.command == "tick":
             run_id, state = runner.tick()
         elif args.command == "schedule":
-            schedule.Scheduler(runner).run_ticks(args.ticks)
+            on_tick = None
+            if args.metrics_port:
+                from runner import metrics
+
+                metrics.serve(args.metrics_port)
+                with runner.connect() as conn:
+                    metrics.refresh(conn, runner.now())
+
+                def on_tick(outcome):
+                    try:
+                        with runner.connect() as conn:
+                            metrics.observe(conn, outcome, runner.now())
+                    except psycopg.Error as exc:   # metrics never stop the schedule; the gap shows in Grafana
+                        print(f"metrics: not refreshed ({type(exc).__name__})", file=sys.stderr, flush=True)
+            schedule.Scheduler(runner, on_tick=on_tick).run_ticks(args.ticks)
             return 0
         elif args.command == "rollback":
             runner.rollback(args.to, args.reason)
