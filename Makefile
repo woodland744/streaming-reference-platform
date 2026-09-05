@@ -242,14 +242,16 @@ M7_STARTS := warehouse-runner prometheus grafana producer probe
 monitoring-check:
 	$(RUN_PROJECT) live monitoring-check-steps
 
-monitoring-check-steps: stop-extras up-core
+monitoring-check-steps: stop-extras up-core facts
 	$(EXCLUSIVE) --starts "$(M7_STARTS)" live-monitoring -- bash scripts/live_run.sh monitoring
+	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) CHECKS="--check monitoring-check=passed"
 
 slo-run:
 	$(RUN_PROJECT) live slo-run-steps
 
-slo-run-steps: stop-extras up-core
+slo-run-steps: stop-extras up-core facts
 	$(EXCLUSIVE) --starts "$(M7_STARTS)" live-reference -- bash scripts/live_run.sh reference
+	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) CHECKS="--check slo-run-executed=passed"
 
 dbt-build test-dashboard demo verify analytics-demo benchmark-query:
 	$(NOT_YET)
