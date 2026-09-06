@@ -635,6 +635,31 @@ All KTDs were decided by team lead (autonomous).
     - `make dbt-build` and `make test-dashboard` (named in the verification table) are `analytics-oracle` and the dashboard AppTests.
   - **Generated documents:** `docs/decisions/0002-autonomous-decisions.md` is generated from this plan's KTD lines. `docs/evidence/release-checklist.md` maps every requirement, requirement-doc step and test-matrix row to evidence; a test enforces the four statuses and that every linked file exists.
   - **Failed runs are kept:** pruning now also refuses a failed run younger than 7 days (`FAILED_KEEP_DAYS`), the plan's retention decision ("keep failed runs for at least 7 days"), which no rule enforced until now.
+- KTD74. **M7 simplify decisions.** Decided by implementer (autonomous), M7 ce-simplify-code (three reviewers, findings in files).
+  - **Applied:**
+    - `scripts/lib_flink.sh` holds the one copy of the job submission for `live_run.sh` and `demo.sh`. Its setting reader fails on a missing key, where the copies passed an empty value to Flink. `scenario.sh` keeps its own copy, since the M2 and M3 evidence was produced with it.
+    - The reference pause is declared once, in `quality/windows/reference-30min.json`, and `live_run.sh` reads it.
+    - The evaluator returns each indicator's rolling-alert state and takes a `first_slot`, so the sampler no longer re-derives either. A window without `rolling_alert` no longer raises in the sampler.
+    - After a stall, the sampler jumps straight to the next slot still due.
+    - Unchecked `$(id -g)` inside `export` is fixed; the live-run constants are named; live and demo raw evidence goes under `raw/m7/`.
+    - Migration 0017 indexes `ingest.ledger (emitted_at DESC)` and rewrites `published.freshness` to walk that index from the newest event. The source newest is the first entry, and the analytical newest is the first entry in the published manifest. `published.status` reads only that expression, without the ledger count. The view had scanned the whole ledger every minute and on every dashboard load.
+    - After the benchmark, which held the slot: a shared latest-state helper in core, a single reason constant in the loader, `metrics.tick_hook`, named service processes, and a test that `metrics.OUTCOMES` covers every outcome a tick can return.
+  - **Not applied:**
+    - One connection per process instead of one per minute: about 2,900 connects a day is negligible here.
+    - Batching the Grafana queries: the check runs once per run.
+    - A shared render-check helper: two call sites.
+    - Reading the generator's attribute names from the contract: the fixture test already pins every revision against it.
+    - Merging the evaluator's top-level `missed` into `bad`: the renderer and gauges read it.
+    - Prefetching per prune pass: prune is an operator command.
+- KTD75. **The manifest hash is computed in bounded memory (v2).** Decided by implementer (autonomous), M7, after the first query-experiment run.
+  - **The failure:** sealing the 500,000-event dataset killed the PostgreSQL backend, and the server went into recovery. `ops.seal_manifest` (0007) built one string of every manifest line and its copies, tens of MB, inside the 384 MiB container. A stack that runs for days would reach the same size.
+  - **The fix:** migration 0018 replaces the hash with v2.
+    - Each part (ledger, dimensions, fees) is the newline-joined SHA-256 digests of consecutive chunks of up to 10,000 of its sorted lines.
+    - Each part is streamed by a PL/pgSQL loop that holds one chunk.
+    - The manifest hash is SHA-256 of the three parts joined by "--" lines, as before.
+  - **What stays the same:** manifest content, sort order and the empty-input hash. Run hashes are only ever compared with runs sealed by the same definition: retries, the backfill copy, the check run, the replay baseline and the equivalence runs.
+  - **The helpers:** `ops.manifest_part`, `ops.manifest_stream_part` and `ops.manifest_digest(chunk)` are not executable by any login role. `seal_manifest` keeps its checks, its path (`pg_catalog, pg_temp`) and its inserts.
+  - **Test:** `tests/db/test_manifest.py` recomputes v2 in Python, and compares at chunk size 2 across a partial chunk, an exact multiple and several chunks.
 - KTD33 (renumbered from a duplicate KTD28). **Nested `run_exclusive.sh` calls run under the outer lock.** Decided by implementer (autonomous), M0 review fixes; hardened after the M1 review. The outer call exports `RUN_EXCLUSIVE_HOLDER`. An inner call whose inherited fd 9 is the lock file runs `flock -n 9` on it, which succeeds only because that open file description already holds the lock; with any other fd 9, or none, it opens the lock file and takes the lock normally, so neither the variable nor an fd on the lock file alone can bypass it. That is what lets `make ci` run `check-compose` and `test-py` as exclusive steps of one exclusive run. The dev-running and budget checks still apply to inner calls.
 - KTD34 (renumbered from a duplicate KTD29). **One facts directory per `make` run.** Decided by implementer (autonomous), M0 review fixes. The `facts` target collects only when `$(FACTS)` does not exist yet, so targets in the same run (`make ci`) share one snapshot. `docker_facts.sh` still refuses to overwrite an existing directory.
 

@@ -18,6 +18,7 @@ from database import migrate
 from producer import canonical, contract, scenarios
 
 ROLE = "loader"
+MISSING_ATTRIBUTE = "dimension_missing_attribute"   # contracts/reason-codes.json "source"
 REQUIRED_ATTRIBUTES = canonical.parse(
     (Path(__file__).resolve().parents[1] / "contracts/dimension-attributes.json").read_bytes(),
     canonical.MAX_FILE_BYTES)["required"]
@@ -56,10 +57,10 @@ def append_source(conn, revisions, entries):
         if missing_attribute(d):
             conn.execute(
                 "INSERT INTO source.dimension_rejection (dimension_name, natural_key, revision, content_hash, reason) "
-                "VALUES (%s, %s, %s, %s, 'dimension_missing_attribute') "
+                "VALUES (%s, %s, %s, %s, %s) "
                 "ON CONFLICT (dimension_name, natural_key, revision, content_hash) DO NOTHING",
-                (d["dimension_name"], d["natural_key"], d["revision"], content_hash(d)))
-            rejected.append((d["dimension_name"], d["natural_key"], d["revision"], "dimension_missing_attribute"))
+                (d["dimension_name"], d["natural_key"], d["revision"], content_hash(d), MISSING_ATTRIBUTE))
+            rejected.append((d["dimension_name"], d["natural_key"], d["revision"], MISSING_ATTRIBUTE))
             continue
         conn.execute(
             "INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "

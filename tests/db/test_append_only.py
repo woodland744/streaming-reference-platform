@@ -15,7 +15,7 @@ def test_update_delete_and_truncate_raise(db, table):
         apply(conn, envelope("e1", "B", 1, event_type="booking_created"))
         apply(conn, b"{}")
         conn.execute("INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
-                     "recorded_at, attributes, content_hash) VALUES ('customer', 'C1', 1, now(), now(), '{}', %s)",
+                     "recorded_at, attributes, content_hash) VALUES ('customer', 'C1', 1, now(), now(), jsonb_build_object('segment', 'leisure'), %s)",
                      ("0" * 64,))
         conn.execute("INSERT INTO source.fee_entry (fee_entry_id, booking_id, property_id, entry_type, fee_minor, "
                      "currency, effective_at, content_hash) VALUES ('F1', 'B', 'P1', 'earned', 1, 'EUR', now(), %s)",

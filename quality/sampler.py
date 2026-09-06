@@ -39,6 +39,8 @@ LAST_SAMPLE = Gauge("srp_slo_last_sample_timestamp_seconds", "When the last samp
 
 
 def digest(definition):
+    # sorted-key compact JSON, not producer.canonical: the warehouse-runner container does not mount
+    # the producer package, and a frozen window's digest must stay what it was
     return hashlib.sha256(json.dumps(definition, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -65,15 +67,12 @@ def mirror(definition, samples):
         newest = latest[field]
         FRESHNESS.labels(name).set(float("nan") if newest is None else (latest["sampled_at"] - newest).total_seconds())
     # a continuous window keeps only its recent samples: evaluate the slots they span
-    base = samples[0]["slot"]
-    span = {**definition, "first_sample_at": evaluator.scheduled(definition, base).isoformat()}
-    results = evaluator.evaluate_freshness(span, [{**s, "slot": s["slot"] - base} for s in samples],
-                                           latest["slot"] - base + 1)
+    first = samples[0]["slot"]
+    results = evaluator.evaluate_freshness(definition, samples, latest["slot"] - first + 1, first_slot=first)
     for name, r in results.items():
         GOOD_RATIO.labels(name).set(r["numerator"] / r["denominator"] if r["denominator"] else float("nan"))
         MISSED.labels(name).set(r["missed"])
-        recent = [s for s in r["slots"] if "excluded" not in s][-definition["rolling_alert"]["slots"]:]
-        ALERTING.labels(name).set(1 if [s["good"] for s in recent].count(False) >= definition["rolling_alert"]["bad"] else 0)
+        ALERTING.labels(name).set(1 if r["alerting"] else 0)
     LAST_SAMPLE.set(latest["sampled_at"].timestamp())
 
 
@@ -91,7 +90,8 @@ def run(connect, window_id, definition, now=lambda: datetime.now(timezone.utc), 
         if wait > 0:
             sleep(wait)
         elif -wait > definition["sample_tolerance_s"]:
-            slot += 1
+            # past its tolerance: never taken late; skip straight to the next slot still due
+            slot += max(1, int(-wait // definition["period_s"]))
             continue
         with connect() as conn:
             samples.append(take(conn, window_id, slot, due, now()))

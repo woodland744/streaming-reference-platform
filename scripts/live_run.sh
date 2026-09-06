@@ -13,28 +13,41 @@
 #
 # Peak concurrent services: core plus warehouse-runner, prometheus, grafana, producer and probe
 # (the m7 combination, 2.90 CPUs and 4928 MiB); dev and flink-client run only while those are not.
-# Evidence goes to docs/evidence/raw/live-<mode>-<stamp>/.
+# Evidence goes to docs/evidence/raw/m7/live-<mode>-<stamp>/.
 set -euo pipefail
 shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
-export UID GID="${GID:-$(id -g)}"
+gid=$(id -g)
+export UID GID="${GID:-$gid}"
 mode=${1:?usage: live_run.sh monitoring|reference}
+SEED=31
+MONITOR_AFTER_S=300          # the probe checks the operations view this long after the stream starts
+FIRST_SAMPLE_DELAY_S=120     # the reference window's first sample: startup is never scheduled
 case "$mode" in
   monitoring) count=1800; pause_args=(); window="" ;;
-  reference) count=9600; pause_args=(--pause-at 4500 --pause-s 90); window=reference-30min.json ;;
+  reference)
+    count=9600
+    window=reference-30min.json
+    # the injected pause is declared once, in the window file the sampler freezes
+    pause_line=$(grep '"pause"' "quality/windows/$window")
+    pause_at=$(printf '%s' "$pause_line" | sed -n 's/.*"after_event_index": *\([0-9]*\).*/\1/p')
+    pause_s=$(printf '%s' "$pause_line" | sed -n 's/.*"seconds": *\([0-9]*\).*/\1/p')
+    [ -n "$pause_at" ] && [ -n "$pause_s" ] || { echo "live_run: no pause in quality/windows/$window" >&2; exit 2; }
+    pause_args=(--pause-at "$pause_at" --pause-s "$pause_s") ;;
   *) echo "live_run: unknown mode $mode" >&2; exit 2 ;;
 esac
-SEED=31
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 run="$stamp-$$"
-out="docs/evidence/raw/live-$mode-$run"
+out="docs/evidence/raw/m7/live-$mode-$run"
 mkdir -p "$out"
 topic="booking-live-$mode-$run"
 group="ingest-live-$mode-$run"
 OPS=(warehouse-runner prometheus grafana)
 
+# shellcheck source=scripts/lib_flink.sh
+source scripts/lib_flink.sh
 compose() { docker compose "$@"; }
 dev() { compose run --rm --no-deps -T dev "$@"; }
 producer() { compose run --rm --no-deps -T producer "$@"; }
@@ -73,19 +86,8 @@ dev python -m loader.load --generated-dimensions "$SEED" > "$out/dimensions.log"
 
 # 2. The topic and the Flink job writing to the booking database.
 producer python scripts/stream_scenario.py ensure-topic "$topic" > "$out/topic.log" 2>&1
-config=scenarios/config/default.json
-setting() { sed -n "s/^ *\"$1\": *\([0-9]*\),*$/\1/p" "$config"; }
-window_ms=$(setting window_size_ms)
-delay_ms=$(setting watermark_delay_ms)
-lateness_ms=$(setting allowed_lateness_ms)
-idle_ms=$(setting idle_timeout_ms)
-checkpoint_ms=$(setting checkpoint_interval_ms)
-flink run -d /opt/job/booking-job.jar --bootstrap kafka:9092 --topic "$topic" --group "$group" \
-  --jdbc-url "jdbc:postgresql://postgres:5432/booking" --window-size-ms "$window_ms" \
-  --watermark-delay-ms "$delay_ms" --allowed-lateness-ms "$lateness_ms" --idle-timeout-ms "$idle_ms" \
-  --checkpoint-interval-ms "$checkpoint_ms" > "$out/submit.log" 2>&1
-job=$(sed -n 's/.*JobID \([0-9a-f]\{32\}\).*/\1/p' "$out/submit.log" | head -n 1)
-[ -n "$job" ] || { echo "live_run: no JobID in $out/submit.log" >&2; exit 1; }
+submit_job "$topic" "$group" "jdbc:postgresql://postgres:5432/booking" "$out/submit.log"
+job=$JOB
 
 # 3. The stream (real time, 5 events/s), then the runner service and the ops profile.
 started_at=$(date -u +%s)
@@ -93,7 +95,7 @@ producer python -m producer.produce --generated "$SEED" "$count" --live "${pause
   --dsn "host=postgres dbname=booking" > "$out/manifest.json" 2> "$out/produce.log" &
 producer_pid=$!
 if [ -n "$window" ]; then
-  first=$(date -u -d "@$((started_at + 120))" +%Y-%m-%dT%H:%M:%S+00:00)
+  first=$(date -u -d "@$((started_at + FIRST_SAMPLE_DELAY_S))" +%Y-%m-%dT%H:%M:%S+00:00)
   export SRP_SLO_WINDOW="/workspace/quality/windows/$window" SRP_SLO_WINDOW_ID="$mode-$run" SRP_SLO_FIRST_SAMPLE_AT="$first"
 fi
 ops_started=1
@@ -102,7 +104,7 @@ printf '{"mode": "%s", "run": "%s", "seed": %s, "count": %s, "topic": "%s", "job
   "$mode" "$run" "$SEED" "$count" "$topic" "$job" "$started_at" "${SRP_SLO_WINDOW_ID:-}" > "$out/run.json"
 
 # 4. The operations view, checked while the stream runs.
-sleep 300
+sleep "$MONITOR_AFTER_S"
 set +e
 compose run --rm --no-deps -T probe python /workspace/check_monitoring.py > "$out/monitoring.json" 2> "$out/monitoring.err"
 monitoring=$?

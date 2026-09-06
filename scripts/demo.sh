@@ -11,13 +11,16 @@ shopt -s inherit_errexit
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
-export UID GID="${GID:-$(id -g)}"
+gid=$(id -g)
+export UID GID="${GID:-$gid}"
 SEED=31
 COUNT=6000
 run="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 topic="booking-demo-$run"
-out="docs/evidence/raw/demo-$run"
+out="docs/evidence/raw/m7/demo-$run"
 mkdir -p "$out"
+# shellcheck source=scripts/lib_flink.sh
+source scripts/lib_flink.sh
 compose() { docker compose "$@"; }
 dev() { compose run --rm --no-deps -T dev "$@"; }
 psql_value() { compose exec -T postgres psql -U postgres -d booking -tAc "$1"; }
@@ -28,20 +31,8 @@ if [ "$dimensions" = 0 ]; then
   dev python -m loader.load --generated-dimensions "$SEED" > "$out/dimensions.log" 2>&1
 fi
 compose run --rm --no-deps -T producer python scripts/stream_scenario.py ensure-topic "$topic" > "$out/topic.log" 2>&1
-config=scenarios/config/default.json
-setting() { sed -n "s/^ *\"$1\": *\([0-9]*\),*$/\1/p" "$config"; }
-window_ms=$(setting window_size_ms)
-delay_ms=$(setting watermark_delay_ms)
-lateness_ms=$(setting allowed_lateness_ms)
-idle_ms=$(setting idle_timeout_ms)
-checkpoint_ms=$(setting checkpoint_interval_ms)
-compose run --rm --no-deps -T flink-client flink run -d -Drest.address=flink-jobmanager -Drest.port=8081 \
-  /opt/job/booking-job.jar --bootstrap kafka:9092 --topic "$topic" --group "ingest-demo-$run" \
-  --jdbc-url "jdbc:postgresql://postgres:5432/booking" --window-size-ms "$window_ms" \
-  --watermark-delay-ms "$delay_ms" --allowed-lateness-ms "$lateness_ms" --idle-timeout-ms "$idle_ms" \
-  --checkpoint-interval-ms "$checkpoint_ms" > "$out/submit.log" 2>&1
-job=$(sed -n 's/.*JobID \([0-9a-f]\{32\}\).*/\1/p' "$out/submit.log" | head -n 1)
-[ -n "$job" ] || { echo "demo: no JobID in $out/submit.log" >&2; exit 1; }
+submit_job "$topic" "ingest-demo-$run" "jdbc:postgresql://postgres:5432/booking" "$out/submit.log"
+job=$JOB
 compose run -d --rm --no-deps producer python -m producer.produce --generated "$SEED" "$COUNT" --live --topic "$topic" \
   --manifest /dev/null > "$out/producer.log" 2>&1
 compose --profile analytics --profile ops up -d --wait --wait-timeout 300 > "$out/up.log" 2>&1

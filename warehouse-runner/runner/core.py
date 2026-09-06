@@ -48,6 +48,9 @@ LOCK_WAIT_S = 120             # one-shot and backfill modes wait this long for t
 FRESHNESS_S = 120             # live mode: the newest accepted event must be at most this old
 PRUNE_RECENT_MIN = 15         # a generation published this recently is never pruned
 FAILED_KEEP_DAYS = 7          # a failed run's outputs are kept this long for diagnosis
+# Every outcome a tick or a run reports: a sealed run's final state, or the tick's own record.
+OUTCOMES = ("published", "no_change", "blocked_stale", "blocked_unresolved", "failed", "superseded", "skipped",
+            "checked")
 FACTS = "path:models/staging path:models/history path:models/facts path:models/runner/affected.sql"
 MARTS = "path:models/runner/affected_group.sql path:models/marts path:models/published"
 
@@ -89,6 +92,12 @@ def manifest_hash(conn, run_id):
 def pointer(conn):
     """The published run, or None before the first publication."""
     return conn.execute("SELECT run_id FROM ops.published_pointer").fetchone()[0]
+
+
+def latest_state(conn, run_id):
+    """(state, at) of the run's latest ops.run_event, or None for a run with no event."""
+    return conn.execute("SELECT state, at FROM ops.run_event WHERE run_id = %s ORDER BY event_id DESC LIMIT 1",
+                        (run_id,)).fetchone()
 
 
 def running_runs(conn):
@@ -466,9 +475,8 @@ class Runner:
         if conn.execute("SELECT 1 FROM ops.run_meta WHERE base_run_id = %s AND run_id = ANY(%s)",
                         (run_id, running)).fetchone():
             return "the base of a running run"
-        if conn.execute("SELECT 1 FROM (SELECT DISTINCT ON (run_id) run_id, state, at FROM ops.run_event "
-                        "WHERE run_id = %s ORDER BY run_id, event_id DESC) AS l "
-                        "WHERE state = 'failed' AND at > %s", (run_id, self.now() - timedelta(days=FAILED_KEEP_DAYS))).fetchone():
+        state, at = latest_state(conn, run_id) or (None, None)
+        if state == "failed" and at > self.now() - timedelta(days=FAILED_KEEP_DAYS):
             return f"a failed run younger than {FAILED_KEEP_DAYS} days"
         if conn.execute("SELECT 1 FROM ops.replay WHERE outcome IS NULL "
                         "AND expected_boundary -> 'marts' ->> 'run_id' = %s", (run_id,)).fetchone():

@@ -72,7 +72,7 @@ def test_every_target_up_and_every_panel_non_empty_passes():
     ([target(j) for j in JOBS[:3]], None, "no target for job slo-sampler"),
     ([target(j, "down" if j == "flink" else "up") for j in JOBS], None, "target flink flink:1 is down"),
     ([target(j) for j in JOBS], "srp_reconciliation_pending", "panel 'Reconciliation backlog' query A returned no series"),
-])
+], ids=["missing-job", "target-down", "empty-panel"])
 def test_each_failure_is_named(targets, empty, message):
     failures, _ = check(targets, empty)
     assert failures == [message]

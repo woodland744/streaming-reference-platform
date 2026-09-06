@@ -7,7 +7,7 @@ A window definition (frozen and hashed by the sampler before its first sample):
   period_s, samples (None: open-ended), first_sample_at (ISO), sample_tolerance_s,
   objectives: {"source_freshness_s": 30, "analytical_freshness_s": 120, "good": [29, 30]},
   exclusions: [{"from": ISO, "to": ISO, "reason": ...}]   declared before the run; not counted,
-  pause: {"from": ISO, "seconds": S}                      an injected pause: declared, still counted,
+  pause: {"after_event_index": I, "seconds": S}         an injected pause: declared, still counted,
   rolling_alert: {"slots": 5, "bad": 2}.
 
 A scheduled sample is bad when it is missing or taken more than sample_tolerance_s late
@@ -72,8 +72,9 @@ def classify(definition, slot, sample, newest_field, threshold_s):
     return (age <= threshold_s), (None if age <= threshold_s else "stale"), age
 
 
-def evaluate_freshness(definition, samples, slots=None):
-    """{indicator: result} over slots 0..n-1 (n = definition samples, or `slots`)."""
+def evaluate_freshness(definition, samples, slots=None, first_slot=0):
+    """{indicator: result} over slots first_slot..first_slot+n-1 (n = definition samples, or
+    `slots`); each result also says whether its rolling alert is raised at the last slot."""
     n = definition["samples"] if slots is None else slots
     by_slot = {s["slot"]: s for s in samples}
     good_num, good_den = definition["objectives"]["good"]
@@ -82,7 +83,7 @@ def evaluate_freshness(definition, samples, slots=None):
     for name, field, objective in INDICATORS:
         threshold = definition["objectives"][objective]
         rows, recent, alerts, alerting = [], [], [], False
-        for slot in range(n):
+        for slot in range(first_slot, first_slot + n):
             due = scheduled(definition, slot)
             reason_excluded = excluded(definition, due)
             if reason_excluded:
@@ -102,7 +103,7 @@ def evaluate_freshness(definition, samples, slots=None):
                      "bad": {k: sum(r["reason"] == k for r in counted) for k in ("missed", "empty", "stale")},
                      "excluded": len(rows) - len(counted), "objective": f"{good_num}/{good_den}",
                      "passed": bool(counted) and good * good_den >= len(counted) * good_num,
-                     "rolling_alerts": alerts, "slots": rows}
+                     "rolling_alerts": alerts, "alerting": alerting, "slots": rows}
     return out
 
 

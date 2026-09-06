@@ -15,7 +15,7 @@ def add_inputs(db, fee_id="F1"):
     with db.connect("loader") as conn:
         apply(conn, envelope(f"e-{fee_id}", f"B-{fee_id}", 1, event_type="booking_created"))
         conn.execute("INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
-                     "recorded_at, attributes, content_hash) VALUES ('customer', %s, 1, now(), now(), '{}', %s)",
+                     "recorded_at, attributes, content_hash) VALUES ('customer', %s, 1, now(), now(), jsonb_build_object('segment', 'leisure'), %s)",
                      (fee_id, "1" * 64))
         conn.execute("INSERT INTO source.fee_entry (fee_entry_id, booking_id, property_id, entry_type, fee_minor, "
                      "currency, effective_at, content_hash) VALUES (%s, 'B', 'P1', 'earned', 1, 'EUR', now(), %s)",
@@ -28,12 +28,18 @@ def seal(conn, run_id, isolation="REPEATABLE READ"):
         return conn.execute("SELECT ops.seal_manifest(%s, 'fixture')", (run_id,)).fetchone()[0]
 
 
-def expected_hash(su):
+def expected_hash(su, chunk=10000):
+    """The v2 manifest hash (KTD75, migration 0018), recomputed independently: each part is the
+    newline-joined SHA-256 digests of consecutive chunks of its sorted lines."""
+    def part(rows):
+        lines = [r for (r,) in rows]
+        return "\n".join(hashlib.sha256("\n".join(lines[i:i + chunk]).encode()).hexdigest()
+                         for i in range(0, len(lines), chunk))
+
     ledger = su.execute("SELECT event_id || '|' || envelope_hash FROM ingest.ledger ORDER BY event_id").fetchall()
     dims = su.execute("SELECT load_seq || '|' || content_hash FROM source.dimension_revision ORDER BY load_seq").fetchall()
     fees = su.execute("SELECT load_seq || '|' || content_hash FROM source.fee_entry ORDER BY load_seq").fetchall()
-    text = "\n".join(["\n".join(r for (r,) in ledger), "--", "\n".join(r for (r,) in dims), "--",
-                      "\n".join(r for (r,) in fees)])
+    text = "\n".join([part(ledger), "--", part(dims), "--", part(fees)])
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -106,3 +112,28 @@ def test_manifests_are_append_only(db, table):
             with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
                 with su.transaction():
                     su.execute(statement)
+
+
+def test_the_hash_is_chunked_and_matches_an_independent_recomputation_at_every_boundary(db):
+    """KTD75: with a chunk of 2 lines, 1 to 5 ledger rows cross the chunk boundary (a partial last
+    chunk, an exact multiple, two full chunks); the database and Python agree on every count, and
+    the default chunk agrees too."""
+    seen = set()
+    with db.connect() as su:
+        for n in range(1, 6):
+            with db.connect("loader") as conn:
+                apply(conn, envelope(f"e-chunk-{n}", f"B-chunk-{n}", 1, event_type="booking_created"))
+            got = su.execute("SELECT ops.manifest_digest(2), ops.manifest_digest()").fetchone()
+            assert got == (expected_hash(su, 2), expected_hash(su)), n
+            seen.add(got[0])
+        with pytest.raises(psycopg.errors.InvalidParameterValue):
+            su.execute("SELECT ops.manifest_digest(0)")
+    assert len(seen) == 5
+
+
+def test_the_digest_helpers_are_not_callable_by_login_roles(db):
+    with db.connect() as su:
+        for role in ("warehouse_runner", "loader", "observer", "dashboard_reader", "ingest_writer"):
+            for fn in ("ops.manifest_digest(integer)", "ops.manifest_part(text[], integer)",
+                       "ops.manifest_stream_part(text, integer)"):
+                assert su.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, fn)).fetchone()[0] is False

@@ -21,8 +21,6 @@ import sys
 import time
 from datetime import date
 
-import psycopg
-
 from runner import core, schedule
 
 
@@ -79,16 +77,7 @@ def main(argv=None):
             if args.metrics_port:
                 from runner import metrics
 
-                metrics.serve(args.metrics_port)
-                with runner.connect() as conn:
-                    metrics.refresh(conn, runner.now())
-
-                def on_tick(outcome):
-                    try:
-                        with runner.connect() as conn:
-                            metrics.observe(conn, outcome, runner.now())
-                    except psycopg.Error as exc:   # metrics never stop the schedule; the gap shows in Grafana
-                        print(f"metrics: not refreshed ({type(exc).__name__})", file=sys.stderr, flush=True)
+                on_tick = metrics.tick_hook(runner, args.metrics_port)
             schedule.Scheduler(runner, on_tick=on_tick).run_ticks(args.ticks)
             return 0
         elif args.command == "rollback":

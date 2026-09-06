@@ -16,17 +16,21 @@ import time
 
 
 def commands(env):
+    """[(name, argv)] of the two processes."""
     sampler = [sys.executable, "-m", "quality.sampler", "--metrics-port", "9102"]
     for flag, var in (("--window", "SRP_SLO_WINDOW"), ("--window-id", "SRP_SLO_WINDOW_ID"),
                       ("--first-sample-at", "SRP_SLO_FIRST_SAMPLE_AT")):
         if env.get(var):
             sampler += [flag, env[var]]
-    return [[sys.executable, "-m", "runner.cli", "schedule", "--input", env.get("SRP_RUNNER_INPUT", "live"),
-             "--metrics-port", "9101"], sampler]
+    return [("schedule", [sys.executable, "-m", "runner.cli", "schedule", "--input",
+                          env.get("SRP_RUNNER_INPUT", "live"), "--metrics-port", "9101"]),
+            ("sampler", sampler)]
 
 
 def main():
-    procs = [subprocess.Popen(c) for c in commands(os.environ)]
+    named = commands(os.environ)
+    procs = [subprocess.Popen(argv) for _, argv in named]
+    names = {p.pid: name for p, (name, _) in zip(procs, named)}
 
     def forward(signum, frame):
         for p in procs:
@@ -46,7 +50,7 @@ def main():
             p.wait(timeout=30)
         except subprocess.TimeoutExpired:
             p.kill()
-    print(f"service: {' '.join(first.args[2:4])} exited {first.returncode}", file=sys.stderr, flush=True)
+    print(f"service: the {names[first.pid]} exited {first.returncode}", file=sys.stderr, flush=True)
     return first.returncode   # a reference window's sampler ends with 0 after its last sample
 
 
