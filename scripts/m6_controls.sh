@@ -145,8 +145,8 @@ control rejected-shows-pending database/migrations/0011_reconciliation.sql \
   'assert reconciliation() == {"lt-late1": "pending", "lt-late2": "rejected"}'
 
 control schedule-ignores-ticks warehouse-runner/runner/cli.py \
-  'schedule.Scheduler(runner).run_ticks(args.ticks)' \
-  'schedule.Scheduler(runner).run_ticks(1)' \
+  'schedule.Scheduler(runner, on_tick=on_tick).run_ticks(args.ticks)' \
+  'schedule.Scheduler(runner, on_tick=on_tick).run_ticks(1)' \
   tests/runner/test_schedule.py::test_the_schedule_command_runs_its_bounded_ticks \
   'assert ticks == [("blocked_stale", None), ("blocked_stale", None)] and runs == 0'
 

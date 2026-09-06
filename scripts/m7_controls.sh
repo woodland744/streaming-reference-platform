@@ -80,9 +80,10 @@ control checklist-accepts-any-status tests/infra/test_release_docs.py \
   "tests/infra/test_release_docs.py::test_the_check_rejects_each_broken_row[status]" \
   'assert message in problems(change(text), CHECKLIST.parent)'
 
-control manifest-chunks-overlap database/migrations/0018_manifest_digest.sql \
-  'v_from + p_chunk - 1, v_n)' \
-  'v_from + p_chunk, v_n)' \
+# the chunk's line separator: the database digest must match the independent recomputation
+control manifest-chunk-separator database/migrations/0018_manifest_digest.sql \
+  "v_n)], E'\\n'), 'UTF8')), 'hex');" \
+  "v_n)], E'\\t'), 'UTF8')), 'hex');" \
   tests/db/test_manifest.py::test_the_hash_is_chunked_and_matches_an_independent_recomputation_at_every_boundary \
   'assert got == (expected_hash(su, 2), expected_hash(su)), n'
 
