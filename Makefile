@@ -22,7 +22,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
 	evidence-header ci ci-steps lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario \
-	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-timing m6-timing-steps m6-controls m6-controls-steps monitoring-check monitoring-check-steps slo-run-steps benchmark-query-steps m7-controls m7-controls-steps m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
+	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-timing m6-timing-steps m6-controls m6-controls-steps monitoring-check monitoring-check-steps slo-run-steps benchmark-query-steps m7-controls m7-controls-steps clean-clone-check m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
 	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo \
 	warehouse-run warehouse-backfill benchmark-query
 
@@ -288,6 +288,11 @@ m7-controls:
 
 m7-controls-steps: stop-extras up-core
 	$(EXCLUSIVE) m7-controls -- bash scripts/m7_controls.sh
+
+# U19: clone HEAD into a marked scratch directory, run make demo there (its own compose project,
+# asserted healthy with a published generation, then removed) and make verify (scripts/clean_clone.sh).
+clean-clone-check:
+	bash scripts/clean_clone.sh
 
 # The plan's verification table names these two: every analytics scenario built with dbt (its
 # tests included) against the oracle, and the dashboard AppTests.
