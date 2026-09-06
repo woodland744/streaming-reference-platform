@@ -78,18 +78,30 @@ def load_dataset(dbname, emissions, dimensions, fees, batch=1000):
     return outcomes
 
 
+BUILD_WALL_CLOCK_S = 3600   # the scheduled runner's limit is 10 minutes; a 500,000-event full build needs more
+
+
 def publish(dbname):
-    """A full fixture-mode run of the warehouse runner over the loaded dataset; its run ID."""
+    """A full fixture-mode run of the warehouse runner over the loaded dataset: its run ID and its
+    stage records. A run that does not publish stops the experiment with its stages and state."""
     from runner import core
 
+    core.WALL_CLOCK_S = BUILD_WALL_CLOCK_S
     runner = core.Runner(core.dsn(dbname), input_mode="fixture")
     try:
         run_id, state = runner.one_shot("full")
     finally:
         runner.close()
+    with psycopg.connect(dbname=dbname, autocommit=True) as su:
+        stages = [dict(zip(("stage", "attempt", "status", "category", "detail", "seconds"), r)) for r in su.execute(
+            "SELECT stage, attempt, status, error_category, error_detail, "
+            "extract(epoch FROM ended_at - started_at)::float FROM ops.stage WHERE run_id = %s ORDER BY stage_id",
+            (run_id,))]
+        last = su.execute("SELECT state, category, detail FROM ops.run_event WHERE run_id = %s "
+                          "ORDER BY event_id DESC LIMIT 1", (run_id,)).fetchone()
     if state != "published":
-        raise SystemExit(f"benchmark: the warehouse run ended {state}")
-    return run_id
+        raise SystemExit(f"benchmark: the warehouse run ended {state} {last}: stages {stages}")
+    return run_id, stages
 
 
 def sizes(conn):
@@ -154,8 +166,9 @@ def run(out, config, events=None, expect_hash=None, only=None):
         report["dataset"]["outcomes"] = load_dataset(dbname, emissions, dimensions, fees)
         report["load_s"] = time.perf_counter() - started
         started = time.perf_counter()
-        run_id = publish(dbname)
+        run_id, report["build_stages"] = publish(dbname)
         report["build_s"], report["run_id"] = time.perf_counter() - started, run_id
+        report["build_wall_clock_s"] = BUILD_WALL_CLOCK_S
         import metrics
 
         queries = {q: v for q, v in config["queries"].items() if only in (None, q)}
