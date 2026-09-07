@@ -21,7 +21,8 @@ dirty=$(git status --porcelain)
 source "$repo/scripts/scratch.sh"
 scratch_reclaim "$repo/docs/evidence/raw"
 scratch_create "$repo/docs/evidence/raw"
-project="dc-streaming-reference-platform-clone-$stamp-$$"
+lower=$(printf '%s' "$stamp" | tr 'A-Z' 'a-z')   # compose project names are lowercase
+project="dc-streaming-reference-platform-clone-$lower-$$"
 demo_up=0
 cleanup() {
   status=$?
