@@ -63,3 +63,11 @@ def test_the_check_rejects_each_broken_row(change, message):
 def test_the_decisions_index_is_rendered_from_the_plan():
     assert render_decisions.OUT.read_bytes() == render_decisions.render(), "run: python scripts/render_decisions.py"
     assert len(render_decisions.rows()) >= 73
+
+
+def test_every_test_module_has_a_unique_basename():
+    """The test directories are not packages, so pytest's full run refuses two test files with one
+    basename (an M7 clean-clone run caught tests/runner/test_metrics.py next to
+    tests/analytics/test_metrics.py)."""
+    names = [p.name for p in (REPO / "tests").rglob("test_*.py")]
+    assert sorted({n for n in names if names.count(n) > 1}) == []

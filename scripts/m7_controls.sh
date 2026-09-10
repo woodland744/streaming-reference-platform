@@ -51,14 +51,14 @@ control completeness-counts-everything quality/indicators.sql \
 control backlog-counts-rejected warehouse-runner/runner/metrics.py \
   "SELECT count(*) FROM published.reconciliation WHERE status = 'pending'" \
   "SELECT count(*) FROM published.reconciliation" \
-  tests/runner/test_metrics.py::test_the_reconciliation_backlog_gauge_follows_the_pending_count \
+  tests/runner/test_runner_metrics.py::test_the_reconciliation_backlog_gauge_follows_the_pending_count \
   'assert pending == 1 and value("srp_reconciliation_pending") == pending'
 
 control outcomes-missing-checked warehouse-runner/runner/core.py \
   '"superseded", "skipped",
             "checked")' \
   '"superseded", "skipped")' \
-  tests/runner/test_metrics.py::test_every_reported_state_is_a_metrics_outcome \
+  tests/runner/test_runner_metrics.py::test_every_reported_state_is_a_metrics_outcome \
   'assert found <= set(metrics.OUTCOMES), found - set(metrics.OUTCOMES)'
 
 control monitoring-accepts-empty-panel scripts/check_monitoring.py \
