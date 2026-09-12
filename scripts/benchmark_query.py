@@ -22,7 +22,6 @@ import argparse
 import hashlib
 import json
 import secrets
-import statistics
 import sys
 import time
 from datetime import date, datetime, timezone
@@ -142,8 +141,9 @@ def measure(dbname, text, params, cold, warm):
         plan = conn.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + text, params).fetchone()[0]
     if len(sums) != 1:
         raise SystemExit("benchmark: a query returned different results on repeated runs")
-    stats = {k: {"n": len(v), "min": min(v), "median": statistics.median(v), "max": max(v),
-                 "p90": statistics.quantiles(v, n=10)[-1] if len(v) >= 2 else v[0]} for k, v in timings.items()}
+    from render_benchmark import summarize
+
+    stats = {k: summarize(v) for k, v in timings.items()}
     return {"timings_ms": timings, "stats_ms": stats, "checksum": sums.pop(), "plan": plan}
 
 

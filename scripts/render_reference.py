@@ -4,7 +4,8 @@ the reasons of the bad ones, rolling alerts), the data checks, the result as obs
 limitations. Every number comes from report.json (quality.evaluator), run.json and the producer's
 manifest.json.
 
-Usage: python scripts/render_reference.py EVIDENCE_DIR > reference.md
+Usage: python scripts/render_reference.py EVIDENCE_DIR [REPORT] > reference.md
+(REPORT defaults to report.json; a report recomputed by `quality.evaluator --recompute` is named here.)
 """
 
 import json
@@ -53,9 +54,9 @@ def context(report, manifest):
     return lines
 
 
-def render(directory):
+def render(directory, report_name="report.json"):
     d = Path(directory)
-    report = json.loads((d / "report.json").read_bytes())
+    report = json.loads((d / report_name).read_bytes())
     run = json.loads((d / "run.json").read_bytes())
     manifest = json.loads((d / "manifest.json").read_bytes())
     out = [f"# Reference run {run['run']}", "",
@@ -65,6 +66,8 @@ def render(directory):
            f"Stream: seed {run['seed']}, {run['count']} generated events at 5 events/s, started "
            f"{run['stream_started_at']} (epoch s), topic `{run['topic']}`, Flink job `{run['job']}`.", "",
            "Definition:", "", "```json", json.dumps(report["definition"], indent=1, sort_keys=True), "```", "",
+           *([f"Freshness results recomputed from this report's samples (`{report_name}`, "
+               "`quality.evaluator --recompute`); the data checks are the run's own.", ""] if report.get("recomputed") else []),
            f"**Result as observed: {'passed' if report['passed'] else 'failed'}.**", "", "## Context", "",
            *context(report, manifest), ""]
     for name, r in report["freshness"].items():
@@ -90,4 +93,4 @@ def render(directory):
 
 
 if __name__ == "__main__":
-    sys.stdout.write(render(sys.argv[1]))
+    sys.stdout.write(render(*sys.argv[1:3]))

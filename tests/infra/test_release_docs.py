@@ -28,10 +28,20 @@ def rows(text):
     return out
 
 
+EXPECTED = ([f"R{i}" for i in range(1, 43)] + [f"S{i}" for i in range(1, 9)] + [f"T{i}" for i in range(1, 16)]
+            + [f"X{i}" for i in range(1, 6)])
+# Rows that cannot pass locally and must say so (DC/BLOCKERS.md 1-3, the budget), and the one release
+# item that must have passed.
+PENDING = {"S8", "X2", "X3", "X4", "X5"}
+PASSED = {"X1"}
+
+
 def problems(text, base):
     found, out = rows(text), []
-    expected = [f"R{i}" for i in range(1, 43)] + [f"S{i}" for i in range(1, 9)] + [f"T{i}" for i in range(1, 16)]
-    out += [f"{i} is missing" for i in expected if i not in found]
+    out += [f"{i} is missing" for i in EXPECTED if i not in found]
+    out += [f"{i} is not a checklist item" for i in found if i not in EXPECTED]
+    out += [f"{i} must stay pending" for i in sorted(PENDING) if i in found and not found[i][0].startswith("pending: ")]
+    out += [f"{i} must have passed" for i in sorted(PASSED) if i in found and found[i][0] != "passed"]
     for i, (status, links) in found.items():
         if not STATUS.match(status):
             out.append(f"{i} has status '{status}'")
@@ -54,7 +64,13 @@ def test_the_checklist_covers_every_item_with_a_valid_status_and_existing_eviden
     (lambda t: t.replace("| S1 | Envelope, source rules and fixture oracle | passed | [m1.md](m1.md) |",
                          "| S1 | Envelope, source rules and fixture oracle | passed | [m9.md](m9.md) |"),
      "S1 links m9.md, which does not exist"),
-], ids=["missing", "status", "no-link", "dead-link"])
+    (lambda t: t.replace("| R17 |", "| R99 |"), "R99 is not a checklist item"),
+    (lambda t: t.replace("| X3 | BigQuery warehouse adapter | pending: needs a GCP project and cost limit (DC/BLOCKERS.md 1) | |",
+                         "| X3 | BigQuery warehouse adapter | passed | [m7.md](m7.md) |"), "X3 must stay pending"),
+    (lambda t: t.replace("| X5 |", "| X9 |"), "X5 is missing"),
+    (lambda t: t.replace("| X1 | `make demo` and `make verify` from a clean clone | passed |",
+                         "| X1 | `make demo` and `make verify` from a clean clone | unavailable |"), "X1 must have passed"),
+], ids=["missing", "status", "no-link", "dead-link", "extra", "pending-passed", "x-missing", "x1-not-passed"])
 def test_the_check_rejects_each_broken_row(change, message):
     text = CHECKLIST.read_bytes().decode("utf-8")
     assert message in problems(change(text), CHECKLIST.parent)
@@ -62,7 +78,8 @@ def test_the_check_rejects_each_broken_row(change, message):
 
 def test_the_decisions_index_is_rendered_from_the_plan():
     assert render_decisions.OUT.read_bytes() == render_decisions.render(), "run: python scripts/render_decisions.py"
-    assert len(render_decisions.rows()) >= 73
+    ids = [k for k, _, _ in render_decisions.rows()]
+    assert sorted(ids, key=lambda k: int(k[3:])) == [f"KTD{i}" for i in range(1, 77)], ids
 
 
 def test_every_test_module_has_a_unique_basename():

@@ -41,8 +41,11 @@ def content_hash(entry):
 
 
 def missing_attribute(revision):
-    """True when a required attribute of the revision's dimension is not a non-empty string."""
-    attributes = revision["attributes"]
+    """True when a required attribute of the revision's dimension is not a non-empty string,
+    including a revision with no attributes object at all."""
+    attributes = revision.get("attributes")
+    if not isinstance(attributes, dict):
+        return True
     return any(not isinstance(attributes.get(a), str) or attributes.get(a) == ""
                for a in REQUIRED_ATTRIBUTES.get(revision["dimension_name"], ()))
 

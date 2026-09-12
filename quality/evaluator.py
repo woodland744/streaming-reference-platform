@@ -7,15 +7,20 @@ A window definition (frozen and hashed by the sampler before its first sample):
   period_s, samples (None: open-ended), first_sample_at (ISO), sample_tolerance_s,
   objectives: {"source_freshness_s": 30, "analytical_freshness_s": 120, "good": [29, 30]},
   exclusions: [{"from": ISO, "to": ISO, "reason": ...}]   declared before the run; not counted,
-  pause: {"after_event_index": I, "seconds": S}         an injected pause: declared, still counted,
+  pause: {"after_event_index": I, "seconds": S}         an injected pause: declared and counted, its
+                                                          slots bad (from the producer manifest's start,
+                                                          or an explicit "from": ISO),
   rolling_alert: {"slots": 5, "bad": 2}.
 
-A scheduled sample is bad when it is missing or taken more than sample_tolerance_s late
-(missed), when the input is empty (no accepted or published event), or when its age exceeds the
-threshold (stale). Ages are sample time minus the newest emitted_at, so a rebuild of old input
+A scheduled sample is bad when its slot falls inside the declared injected pause (paused), when
+it is missing or taken more than sample_tolerance_s late (missed), when the input is empty (no
+accepted or published event), or when its age exceeds the threshold (stale). An open-ended window
+is evaluated up to its highest recorded slot, so a gap is a missed sample. Ages are sample time minus the newest emitted_at, so a rebuild of old input
 never refreshes them (published.freshness).
 
 Usage (dev): python -m quality.evaluator WINDOW_ID REPORT [--manifest PATH ...] [--invalid ID ...]
+       python -m quality.evaluator --recompute SAVED_REPORT --out OUT [--manifest PATH ...]
+           the freshness results again from a saved report's samples (its data checks are kept)
 Exit 0 when every objective passed, 3 when one failed (the report still holds every result).
 """
 
@@ -58,9 +63,35 @@ def excluded(definition, at):
                  if ts(x["from"]) <= at < ts(x["to"])), None)
 
 
-def classify(definition, slot, sample, newest_field, threshold_s):
+def pause_interval(definition, manifests=()):
+    """[from, to) of the declared injected pause, or None: an explicit "from" in the definition, or
+    the producer manifest's start plus the pause's event index at 5 events/s."""
+    pause = definition.get("pause")
+    if not pause:
+        return None
+    if pause.get("from"):
+        begin = ts(pause["from"])
+    else:
+        generated = next((m["generated"] for m in manifests if m.get("generated", {}).get("pause")), None)
+        if generated is None:
+            raise ValueError("the window declares a pause, but no producer manifest says when it started")
+        begin = ts(generated["start"]) + timedelta(seconds=0.2 * pause["after_event_index"])
+    return begin, begin + timedelta(seconds=pause["seconds"])
+
+
+def slot_count(definition, samples):
+    """The window's slots: its declared count, or for an open-ended window up to the highest
+    recorded slot (so a gap or a missed slot before it counts)."""
+    if definition["samples"]:
+        return definition["samples"]
+    return max((s["slot"] for s in samples), default=-1) + 1
+
+
+def classify(definition, slot, sample, newest_field, threshold_s, pause=None):
     """(good, reason, age_s) of one scheduled slot for one indicator."""
     due = scheduled(definition, slot)
+    if pause is not None and pause[0] <= due < pause[1]:
+        return False, "paused", None
     if sample is None:
         return False, "missed", None
     if (ts(sample["sampled_at"]) - due).total_seconds() > definition["sample_tolerance_s"]:
@@ -72,7 +103,7 @@ def classify(definition, slot, sample, newest_field, threshold_s):
     return (age <= threshold_s), (None if age <= threshold_s else "stale"), age
 
 
-def evaluate_freshness(definition, samples, slots=None, first_slot=0):
+def evaluate_freshness(definition, samples, slots=None, first_slot=0, pause=None):
     """{indicator: result} over slots first_slot..first_slot+n-1 (n = definition samples, or
     `slots`); each result also says whether its rolling alert is raised at the last slot."""
     n = definition["samples"] if slots is None else slots
@@ -89,7 +120,7 @@ def evaluate_freshness(definition, samples, slots=None, first_slot=0):
             if reason_excluded:
                 rows.append({"slot": slot, "scheduled_at": due.isoformat(), "excluded": reason_excluded})
                 continue
-            good, reason, age = classify(definition, slot, by_slot.get(slot), field, threshold)
+            good, reason, age = classify(definition, slot, by_slot.get(slot), field, threshold, pause)
             rows.append({"slot": slot, "scheduled_at": due.isoformat(), "good": good, "reason": reason, "age_s": age})
             recent = (recent + [good])[-alert["slots"]:]
             bad_recent = recent.count(False)
@@ -100,7 +131,7 @@ def evaluate_freshness(definition, samples, slots=None, first_slot=0):
         good = sum(r["good"] for r in counted)
         out[name] = {"threshold_s": threshold, "numerator": good, "denominator": len(counted),
                      "missed": sum(r["reason"] == "missed" for r in counted),
-                     "bad": {k: sum(r["reason"] == k for r in counted) for k in ("missed", "empty", "stale")},
+                     "bad": {k: sum(r["reason"] == k for r in counted) for k in ("paused", "missed", "empty", "stale")},
                      "excluded": len(rows) - len(counted), "objective": f"{good_num}/{good_den}",
                      "passed": bool(counted) and good * good_den >= len(counted) * good_num,
                      "rolling_alerts": alerts, "alerting": alerting, "slots": rows}
@@ -143,11 +174,12 @@ def report(conn, window_id, manifests=(), invalid=()):
         f"SELECT {', '.join(cols)} FROM ops.slo_sample WHERE window_id = %s ORDER BY slot", (window_id,))]
     eligible, closure = eligible_events(manifests, set(invalid))
     deadline = closure + timedelta(seconds=60) if closure else None
+    pause = pause_interval(definition, manifests)
     result = {"window_id": window_id, "definition": definition, "definition_sha256": digest,
               "frozen_at": frozen_at.isoformat(), "first_sample_after_freeze": all(
                   ts(s["sampled_at"]) >= frozen_at for s in samples),
-              "freshness": evaluate_freshness(definition, samples,
-                                              None if definition["samples"] else len(samples)),
+              "pause": None if pause is None else [p.isoformat() for p in pause],
+              "freshness": evaluate_freshness(definition, samples, slot_count(definition, samples), pause=pause),
               "checks": data_checks(conn, eligible, deadline),
               "samples": [{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in s.items()} for s in samples]}
     result["passed"] = (all(r["passed"] for r in result["freshness"].values())
@@ -155,19 +187,43 @@ def report(conn, window_id, manifests=(), invalid=()):
     return result
 
 
-def main(argv=None):
-    import psycopg
+def recompute(saved, manifests=()):
+    """A saved report with its freshness results computed again from its own samples and frozen
+    definition (the data checks need the database and are kept as they were)."""
+    definition, samples = saved["definition"], saved["samples"]
+    pause = pause_interval(definition, manifests)
+    out = {**saved, "pause": None if pause is None else [p.isoformat() for p in pause],
+           "freshness": evaluate_freshness(definition, samples, slot_count(definition, samples), pause=pause),
+           "recomputed": True}
+    out["passed"] = (all(r["passed"] for r in out["freshness"].values())
+                     and all(c["passed"] for c in out["checks"].values()))
+    return out
 
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("window_id")
-    parser.add_argument("report")
+    parser.add_argument("window_id", nargs="?")
+    parser.add_argument("report", nargs="?")
+    parser.add_argument("--recompute", metavar="SAVED_REPORT")
+    parser.add_argument("--out")
     parser.add_argument("--manifest", action="append", default=[])
     parser.add_argument("--invalid", action="append", default=[])
     args = parser.parse_args(argv)
     manifests = [json.loads(Path(m).read_bytes()) for m in args.manifest]
-    with psycopg.connect(autocommit=True) as conn:
-        out = report(conn, args.window_id, manifests, args.invalid)
-    Path(args.report).write_text(json.dumps(out, indent=1, default=str) + "\n", encoding="utf-8")
+    if args.recompute:
+        if not args.out:
+            parser.error("--recompute needs --out")
+        out = recompute(json.loads(Path(args.recompute).read_bytes()), manifests)
+        target = args.out
+    else:
+        if not (args.window_id and args.report):
+            parser.error("give WINDOW_ID REPORT, or --recompute SAVED_REPORT --out OUT")
+        import psycopg
+
+        with psycopg.connect(autocommit=True) as conn:
+            out = report(conn, args.window_id, manifests, args.invalid)
+        target = args.report
+    Path(target).write_text(json.dumps(out, indent=1, default=str) + "\n", encoding="utf-8")
     print(json.dumps({k: {"numerator": v["numerator"], "denominator": v["denominator"], "passed": v["passed"]}
                       for k, v in out["freshness"].items()}))
     print(json.dumps({k: v["passed"] for k, v in out["checks"].items()}))

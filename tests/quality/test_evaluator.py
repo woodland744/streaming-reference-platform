@@ -66,18 +66,49 @@ def test_simulation_an_empty_ledger_is_bad():
     assert (r["numerator"], r["bad"]["empty"], r["passed"]) == (0, 30, False)
 
 
-def test_simulation_a_pause_inside_the_window_counts_against_the_objective():
-    """A declared, injected 150 s pause from 12:10:00: the samples at 12:11 and 12:12 see a
-    source older than 30 s. Declaring the pause does not exclude it; an exclusion would."""
-    paused = {s: {"source_newest": T0 + timedelta(minutes=10)} for s in (11, 12)}
+def test_simulation_a_declared_pause_counts_its_slots_bad_even_when_their_ages_are_fresh():
+    """A declared, injected 150 s pause from 12:10:00 covers the slots at 12:10, 12:11 and 12:12:
+    they count bad (paused) whatever their ages, so the objective fails. An exclusion of 12:11 to
+    12:13 removes two of them from the count; the third is still charged."""
     window = {**WINDOW, "pause": {"from": (T0 + timedelta(minutes=10)).isoformat(), "seconds": 150}}
-    r = result(window, samples(overrides=paused))
-    assert (r["numerator"], r["bad"]["stale"], r["passed"]) == (28, 2, False)
-    assert r["rolling_alerts"] == [{"raised_at_slot": 12, "bad_in_last": [2, 5]}]
+    pause = evaluator.pause_interval(window)
+    r = evaluator.evaluate_freshness(window, samples(), pause=pause)["source_freshness"]
+    assert [s["slot"] for s in r["slots"] if s.get("reason") == "paused"] == [10, 11, 12]
+    assert (r["numerator"], r["denominator"], r["bad"]["paused"], r["passed"]) == (27, 30, 3, False)
+    assert r["rolling_alerts"] == [{"raised_at_slot": 11, "bad_in_last": [2, 5]}]
     excluded = {**window, "exclusions": [{"from": (T0 + timedelta(minutes=11)).isoformat(),
                                           "to": (T0 + timedelta(minutes=13)).isoformat(), "reason": "planned idle"}]}
-    r = result(excluded, samples(overrides=paused))
-    assert (r["numerator"], r["denominator"], r["excluded"], r["passed"]) == (28, 28, 2, True)
+    r = evaluator.evaluate_freshness(excluded, samples(), pause=pause)["source_freshness"]
+    assert (r["numerator"], r["denominator"], r["excluded"], r["bad"]["paused"]) == (27, 28, 2, 1)
+    assert evaluator.evaluate_freshness(window, samples())["source_freshness"]["numerator"] == 30   # control: no pause given
+
+
+def test_simulation_the_pause_comes_from_the_producer_manifest():
+    """The reference window declares the pause by event index; its time is the producer's start plus
+    index × 200 ms. Without a manifest saying when the stream started, the evaluation refuses."""
+    window = {**WINDOW, "pause": {"after_event_index": 4500, "seconds": 90}}
+    manifest = {"generated": {"start": (T0 - timedelta(minutes=2)).isoformat(), "pause": {"at": 4500, "seconds": 90}}}
+    begin, end = evaluator.pause_interval(window, [manifest])
+    assert (begin, end) == (T0 + timedelta(minutes=13), T0 + timedelta(minutes=14, seconds=30))
+    with pytest.raises(ValueError, match="no producer manifest"):
+        evaluator.pause_interval(window, [])
+    saved = {"definition": window, "checks": {"c": {"passed": True}},
+             "samples": [{**s, "scheduled_at": s["scheduled_at"].isoformat(), "sampled_at": s["sampled_at"].isoformat(),
+                          "source_newest": s["source_newest"].isoformat(),
+                          "analytical_newest": s["analytical_newest"].isoformat()} for s in samples()]}
+    out = evaluator.recompute(saved, [manifest])
+    paused = [s["slot"] for s in out["freshness"]["analytical_freshness"]["slots"] if s.get("reason") == "paused"]
+    assert paused == [13, 14] and out["freshness"]["analytical_freshness"]["numerator"] == 28 and out["recomputed"]
+
+
+def test_simulation_an_open_ended_window_charges_a_gap_and_counts_to_its_last_slot():
+    """An open-ended window has no declared count: it is evaluated up to its highest recorded slot,
+    so slot 2 missing between slots 1 and 3 is a missed sample, not left out."""
+    window = {**WINDOW, "samples": None}
+    rows = [s for s in samples() if s["slot"] in (0, 1, 3)]
+    assert evaluator.slot_count(window, rows) == 4 and evaluator.slot_count(window, []) == 0
+    r = evaluator.evaluate_freshness(window, rows, evaluator.slot_count(window, rows))["source_freshness"]
+    assert (r["numerator"], r["denominator"], r["missed"]) == (3, 4, 1) and r["slots"][2]["reason"] == "missed"
 
 
 def test_a_rebuild_of_old_input_does_not_raise_analytical_freshness(db, make_runner):

@@ -42,3 +42,14 @@ def test_a_small_run_reports_identical_results_before_and_after_the_change(tmp_p
     sizes = [report["phases"][p]["sizes"]["fct_booking"]["index_bytes"] for p in ("before", "after")]
     assert sizes[1] > sizes[0]                                  # the change added an index
     assert bench_databases() == before and (tmp_path / "benchmark.json").exists()
+
+
+@pytest.mark.parametrize("values", [
+    [175.6, 328.5, 150.0, 160.0, 170.0],          # five cold runs: the exclusive method put p90 past max
+    [1.0, 2.0], [5.0], [float(i) for i in range(20)], [3.0, 3.0, 3.0]])
+def test_the_timing_summary_stays_ordered(values):
+    sys.path.insert(0, str(REPO / "scripts"))
+    import render_benchmark
+
+    s = render_benchmark.summarize(values)
+    assert s["min"] <= s["median"] <= s["p90"] <= s["max"] and s["n"] == len(values), s

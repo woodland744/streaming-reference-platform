@@ -44,6 +44,7 @@ A sealed run's states are in `ops.run_event`, and its stage attempts in `ops.sta
 under the lock. It refuses, naming the rule, for:
 - the published generation and its base;
 - a running run and a running run's base;
+- a failed run younger than 7 days (kept for diagnosis);
 - an unfinished replay's mart baseline;
 - the `keep` most recently published;
 - anything published in the last 15 minutes.

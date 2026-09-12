@@ -87,5 +87,36 @@ control manifest-chunk-separator database/migrations/0018_manifest_digest.sql \
   tests/db/test_manifest.py::test_the_hash_is_chunked_and_matches_an_independent_recomputation_at_every_boundary \
   'assert got == (expected_hash(su, 2), expected_hash(su)), n'
 
+# KTD76: the release fixes
+control pause-ignored quality/evaluator.py \
+  '    if pause is not None and pause[0] <= due < pause[1]:' \
+  '    if False:' \
+  tests/quality/test_evaluator.py::test_simulation_a_declared_pause_counts_its_slots_bad_even_when_their_ages_are_fresh \
+  'assert [s["slot"] for s in r["slots"] if s.get("reason") == "paused"] == [10, 11, 12]'
+
+control open-ended-counts-samples quality/evaluator.py \
+  '    return max((s["slot"] for s in samples), default=-1) + 1' \
+  '    return len(samples)' \
+  tests/quality/test_evaluator.py::test_simulation_an_open_ended_window_charges_a_gap_and_counts_to_its_last_slot \
+  'assert evaluator.slot_count(window, rows) == 4 and evaluator.slot_count(window, []) == 0'
+
+control p90-exclusive scripts/render_benchmark.py \
+  'method="inclusive"' \
+  'method="exclusive"' \
+  "tests/benchmark/test_benchmark.py::test_the_timing_summary_stays_ordered[values0]" \
+  'assert s["min"] <= s["median"] <= s["p90"] <= s["max"] and s["n"] == len(values), s'
+
+control checklist-pending-unchecked tests/infra/test_release_docs.py \
+  'PENDING = {"S8", "X2", "X3", "X4", "X5"}' \
+  'PENDING = set()' \
+  "tests/infra/test_release_docs.py::test_the_check_rejects_each_broken_row[pending-passed]" \
+  'assert message in problems(change(text), CHECKLIST.parent)'
+
+control teardown-skips-one-offs scripts/lib_teardown.sh \
+  '    docker stop -t 10 $ids >> "$log" 2>&1' \
+  '    :' \
+  tests/infra/test_teardown_script.py::test_the_teardown_stops_one_offs_first_and_fails_on_leftovers \
+  'assert proc.returncode == 0 and proc.stdout.count("ok: ") == 2, proc.stdout + proc.stderr'
+
 [ "$failures" -eq 0 ] || { echo "m7_controls: $failures control(s) did not fail as required" >&2; exit 1; }
 echo "m7_controls: passed ($out)"

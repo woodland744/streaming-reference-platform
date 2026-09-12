@@ -8,17 +8,26 @@ Usage: python scripts/render_benchmark.py EVIDENCE_DIR   (writes EVIDENCE_DIR/be
 """
 
 import json
+import statistics
 import sys
 from pathlib import Path
 
 LIMITATIONS = [
     "One host, one run of each phase: the distributions are of repeated queries within that run.",
     "\"Cold\" is the first execution on a fresh connection: PostgreSQL's shared buffers and the OS page cache "
-    "are not cleared (that needs a server restart or host privileges), so a cold run may still hit cached pages; "
-    "the plans' buffer counts show what each phase read.",
+    "are not cleared (that needs a server restart or host privileges), so a cold run may still hit cached pages. "
+    "The plans and their buffer counts were measured warm, after each phase's timed runs.",
     "The planner's costs and these timings are local observations; they are not cloud prices or savings.",
     "The dataset is seeded and synthetic (the generator's 500 customers, 200 properties, three currencies).",
 ]
+
+
+def summarize(values):
+    """n, min, median, p90 and max of a timing list. p90 uses the inclusive method, so it lies
+    within [min, max] for any sample size (the exclusive default extrapolates past the maximum
+    for small samples)."""
+    p90 = statistics.quantiles(values, n=10, method="inclusive")[-1] if len(values) >= 2 else values[0]
+    return {"n": len(values), "min": min(values), "median": statistics.median(values), "p90": p90, "max": max(values)}
 
 
 def nodes(plan):
@@ -53,9 +62,9 @@ def render(directory):
                     f"result checksum `{m['checksum']}`.", "",
                     "| runs | n | min ms | median ms | p90 ms | max ms |", "|---|---|---|---|---|---|"]
             out += [f"| {k} | {s['n']} | {s['min']:.2f} | {s['median']:.2f} | {s['p90']:.2f} | {s['max']:.2f} |"
-                    for k, s in m["stats_ms"].items()]
+                    for k, s in ((k, summarize(v)) for k, v in m["timings_ms"].items())]
             top = m["plan"][0]
-            out += ["", f"Plan (EXPLAIN ANALYZE, BUFFERS): execution {top.get('Execution Time')} ms, planning "
+            out += ["", f"Plan (EXPLAIN ANALYZE, BUFFERS, measured warm): execution {top.get('Execution Time')} ms, planning "
                         f"{top.get('Planning Time')} ms.", "", "| node | relation or index | shared hit | shared read |",
                     "|---|---|---|---|"]
             out += [f"| {n} | {rel or ''} | {hit} | {read} |" for n, rel, hit, read in nodes(top["Plan"])]

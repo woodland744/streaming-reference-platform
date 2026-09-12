@@ -19,6 +19,8 @@ dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "clean_clone: the tree is dirty; commit first" >&2; exit 2; }
 # shellcheck source=scripts/scratch.sh
 source "$repo/scripts/scratch.sh"
+# shellcheck source=scripts/lib_teardown.sh
+source "$repo/scripts/lib_teardown.sh"
 scratch_reclaim "$repo/docs/evidence/raw"
 scratch_create "$repo/docs/evidence/raw"
 lower=$(printf '%s' "$stamp" | tr 'A-Z' 'a-z')   # compose project names are lowercase
@@ -27,8 +29,10 @@ demo_up=0
 cleanup() {
   status=$?
   if [ "$demo_up" = 1 ]; then
-    COMPOSE_PROJECT_NAME="$project" docker compose -f "$scratch/repo/compose.yaml" --profile '*' down -v \
-      > "$out/demo-down.log" 2>&1 || status=1
+    set +e
+    ( set -e; teardown_project "$project" "$scratch/repo/compose.yaml" "$out/demo-down.log" )
+    [ $? = 0 ] || status=1
+    set -e
   fi
   # the clone's own evidence (run logs, headers) lives in the scratch directory: keep a copy
   if [ -d "$scratch/repo/docs/evidence/raw" ]; then
@@ -59,8 +63,7 @@ healthy=$(COMPOSE_PROJECT_NAME="$project" docker compose -f "$scratch/repo/compo
 printf '%s\n' "$healthy" > "$out/demo-health.txt"
 unhealthy=$(printf '%s\n' "$healthy" | grep -v -e ' healthy$' -e '^producer ' || true)
 [ -z "$unhealthy" ] || { echo "clean_clone: services not healthy: $unhealthy" >&2; exit 1; }
-COMPOSE_PROJECT_NAME="$project" docker compose -f "$scratch/repo/compose.yaml" --profile '*' down -v \
-  > "$out/demo-down.log" 2>&1
+teardown_project "$project" "$scratch/repo/compose.yaml" "$out/demo-down.log"
 demo_up=0
 
 set +e

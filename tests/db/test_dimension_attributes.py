@@ -74,3 +74,13 @@ def test_the_database_refuses_a_direct_insert_without_the_attribute(db, dimensio
             conn.execute("INSERT INTO source.dimension_revision (dimension_name, natural_key, revision, valid_from, "
                          "recorded_at, attributes, content_hash) VALUES (%s, 'K', 1, now(), now(), %s::jsonb, %s)",
                          (dimension, json.dumps(attributes), "0" * 64))
+
+
+def test_a_revision_without_an_attributes_object_is_rejected_not_an_error(db):
+    no_attributes = {k: v for k, v in revision("property", "P7", {}).items() if k != "attributes"}
+    not_an_object = revision("customer", "C7", ["leisure"])
+    with db.connect("loader") as conn, conn.transaction():
+        assert load.append_source(conn, [no_attributes, not_an_object], []) == [
+            ("property", "P7", 1, "dimension_missing_attribute"), ("customer", "C7", 1, "dimension_missing_attribute")]
+    with db.connect() as su:
+        assert su.execute("SELECT count(*) FROM source.dimension_revision").fetchone() == (0,)
