@@ -6,6 +6,8 @@ This is the R38 before/after experiment, as observed once.
 - **Raw files:** `docs/evidence/raw/m7/benchmark-20261013T142612Z/benchmark.json`, which holds every plan, timing and size.
 
 Everything after "Query experiment" is `scripts/render_benchmark.py` output from that file, unedited.
+
+**Corrected in place (release review, KTD76):** the first rendering's p90 used Python's exclusive quantile method. With five cold runs that method extrapolates past the maximum. Every statistic below is now recomputed from the raw `timings_ms` by the renderer at `d86d490`, with the inclusive method. The earlier rendering is kept as `benchmark-v1.md` in the raw directory. The plans and their buffer counts were measured warm, after each phase's timed runs.
 - It states what was observed. It does not claim the change improves anything, and it does not translate anything into cost.
 - The build-stage timings of the publication are in `benchmark.json` (`build_stages`).
 - The host load average is part of the record. Other teams' stacks were running on the same host, so the timings carry that noise.
@@ -48,10 +50,10 @@ Parameters: {"currency": "EUR", "date_from": "2026-09-01", "date_to": "2026-09-0
 
 | runs | n | min ms | median ms | p90 ms | max ms |
 |---|---|---|---|---|---|
-| cold | 5 | 123.18 | 175.61 | 328.55 | 285.40 |
-| warm | 20 | 108.47 | 203.39 | 292.70 | 370.93 |
+| cold | 5 | 123.18 | 175.61 | 242.25 | 285.40 |
+| warm | 20 | 108.47 | 203.39 | 280.19 | 370.93 |
 
-Plan (EXPLAIN ANALYZE, BUFFERS): execution 128.617 ms, planning 0.155 ms.
+Plan (EXPLAIN ANALYZE, BUFFERS, measured warm): execution 128.617 ms, planning 0.155 ms.
 
 | node | relation or index | shared hit | shared read |
 |---|---|---|---|
@@ -71,10 +73,10 @@ Parameters: {"currency": "EUR", "date_from": "2026-09-01", "date_to": "2026-09-0
 
 | runs | n | min ms | median ms | p90 ms | max ms |
 |---|---|---|---|---|---|
-| cold | 5 | 1.47 | 1.80 | 137.97 | 99.50 |
-| warm | 20 | 0.05 | 0.09 | 0.26 | 1.67 |
+| cold | 5 | 1.47 | 1.80 | 61.04 | 99.50 |
+| warm | 20 | 0.05 | 0.09 | 0.20 | 1.67 |
 
-Plan (EXPLAIN ANALYZE, BUFFERS): execution 0.05 ms, planning 0.045 ms.
+Plan (EXPLAIN ANALYZE, BUFFERS, measured warm): execution 0.05 ms, planning 0.045 ms.
 
 | node | relation or index | shared hit | shared read |
 |---|---|---|---|
@@ -102,10 +104,10 @@ Parameters: {"currency": "EUR", "date_from": "2026-09-01", "date_to": "2026-09-0
 
 | runs | n | min ms | median ms | p90 ms | max ms |
 |---|---|---|---|---|---|
-| cold | 5 | 115.01 | 159.82 | 381.16 | 320.52 |
-| warm | 20 | 40.08 | 93.26 | 121.80 | 156.13 |
+| cold | 5 | 115.01 | 159.82 | 259.87 | 320.52 |
+| warm | 20 | 40.08 | 93.26 | 115.90 | 156.13 |
 
-Plan (EXPLAIN ANALYZE, BUFFERS): execution 151.989 ms, planning 0.186 ms.
+Plan (EXPLAIN ANALYZE, BUFFERS, measured warm): execution 151.989 ms, planning 0.186 ms.
 
 | node | relation or index | shared hit | shared read |
 |---|---|---|---|
@@ -126,10 +128,10 @@ Parameters: {"currency": "EUR", "date_from": "2026-09-01", "date_to": "2026-09-0
 
 | runs | n | min ms | median ms | p90 ms | max ms |
 |---|---|---|---|---|---|
-| cold | 5 | 1.48 | 1.97 | 69.40 | 50.20 |
-| warm | 20 | 0.12 | 0.22 | 0.91 | 3.86 |
+| cold | 5 | 1.48 | 1.97 | 30.99 | 50.20 |
+| warm | 20 | 0.12 | 0.22 | 0.58 | 3.86 |
 
-Plan (EXPLAIN ANALYZE, BUFFERS): execution 0.079 ms, planning 0.153 ms.
+Plan (EXPLAIN ANALYZE, BUFFERS, measured warm): execution 0.079 ms, planning 0.153 ms.
 
 | node | relation or index | shared hit | shared read |
 |---|---|---|---|
@@ -145,6 +147,6 @@ Raw timings (ms): {"cold": [2.187, 1.968, 1.477, 1.547, 50.197], "warm": [3.864,
 ## Limitations
 
 - One host, one run of each phase: the distributions are of repeated queries within that run.
-- "Cold" is the first execution on a fresh connection: PostgreSQL's shared buffers and the OS page cache are not cleared (that needs a server restart or host privileges), so a cold run may still hit cached pages; the plans' buffer counts show what each phase read.
+- "Cold" is the first execution on a fresh connection: PostgreSQL's shared buffers and the OS page cache are not cleared (that needs a server restart or host privileges), so a cold run may still hit cached pages. The plans and their buffer counts were measured warm, after each phase's timed runs.
 - The planner's costs and these timings are local observations; they are not cloud prices or savings.
 - The dataset is seeded and synthetic (the generator's 500 customers, 200 properties, three currencies).

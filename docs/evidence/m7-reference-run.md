@@ -5,7 +5,9 @@ This is the R37 30-minute active-input reference run, as observed once.
 - **Header:** `docs/evidence/raw/header-20261013T143834Z.json`, run project `dc-streaming-reference-platform-run-live-20261013t143834z-7fa959`.
 - **Raw files:** `docs/evidence/raw/m7/live-reference-20261013T143943Z-23086/`. They hold `report.json` (every number below), `manifest.json` (the producer's event IDs, start and pause), `run.json`, `ops.log` and `monitoring.json`. The mid-run monitoring check passed: every target was up and every panel query returned a series.
 
-Everything after "Reference run" is `scripts/render_reference.py` output from those files, unedited. That includes the Context section, so this page quotes no number by hand.
+Everything after "Reference run" is `scripts/render_reference.py` output, unedited. That includes the Context section, so this page quotes no number by hand.
+
+**Corrected in place (release review, KTD76):** the run's own evaluation (`report.json`, at `0ee2ea7`) did not honour the declared pause. It counted slot 14 stale for source freshness and good for analytical freshness. The evaluator now counts every slot scheduled inside the declared pause as bad (`paused`). The freshness results below were recomputed at `d86d490` from the run's raw samples and producer manifest (`python -m quality.evaluator --recompute report.json --out report-recomputed.json --manifest manifest.json`), and rendered from `report-recomputed.json`: source freshness 29/30 and analytical freshness 29/30. The data checks are the run's own.
 
 **How to read it:**
 - **Startup:** the first sample is scheduled two minutes after the stream starts, so startup is never sampled. No other exclusion was declared.
@@ -54,18 +56,20 @@ Definition:
 }
 ```
 
+Freshness results recomputed from this report's samples (`report-recomputed.json`, `quality.evaluator --recompute`); the data checks are the run's own.
+
 **Result as observed: passed.**
 
 ## Context
 
 - Stream: 9600 events from 2026-10-13T14:40:12+00:00 at 5 events/s; last emission 2026-10-13T15:13:41.806160Z.
 - Injected pause (declared, counted): after event 4500, from 2026-10-13T14:55:12+00:00 to 2026-10-13T14:56:42+00:00.
-- source freshness: age min / median / max 0.0 / 0.2 / 56.3 s; bad samples: slot 14 (2026-10-13T14:56:08+00:00, stale, 56.3 s).
-- analytical freshness: age min / median / max 68.0 / 68.2 / 116.2 s; bad samples: none.
+- source freshness: age min / median / max 0.0 / 0.2 / 0.3 s; bad samples: slot 14 (2026-10-13T14:56:08+00:00, paused).
+- analytical freshness: age min / median / max 68.0 / 68.2 / 116.2 s; bad samples: slot 14 (2026-10-13T14:56:08+00:00, paused).
 
 ## source freshness
 
-Threshold 30 s, objective 29/30: 29 good of 30 counted samples (0 excluded), missed 0, bad {'missed': 0, 'empty': 0, 'stale': 1}: **passed**.
+Threshold 30 s, objective 29/30: 29 good of 30 counted samples (0 excluded), missed 0, bad {'paused': 1, 'missed': 0, 'empty': 0, 'stale': 0}: **passed**.
 
 Rolling alerts: none.
 
@@ -85,7 +89,7 @@ Rolling alerts: none.
 | 11 | 2026-10-13T14:53:08+00:00 | True |  | 0.2 |
 | 12 | 2026-10-13T14:54:08+00:00 | True |  | 0.2 |
 | 13 | 2026-10-13T14:55:08+00:00 | True |  | 0.2 |
-| 14 | 2026-10-13T14:56:08+00:00 | False | stale | 56.3 |
+| 14 | 2026-10-13T14:56:08+00:00 | False | paused |  |
 | 15 | 2026-10-13T14:57:08+00:00 | True |  | 0.2 |
 | 16 | 2026-10-13T14:58:08+00:00 | True |  | 0.2 |
 | 17 | 2026-10-13T14:59:08+00:00 | True |  | 0.2 |
@@ -104,7 +108,7 @@ Rolling alerts: none.
 
 ## analytical freshness
 
-Threshold 120 s, objective 29/30: 30 good of 30 counted samples (0 excluded), missed 0, bad {'missed': 0, 'empty': 0, 'stale': 0}: **passed**.
+Threshold 120 s, objective 29/30: 29 good of 30 counted samples (0 excluded), missed 0, bad {'paused': 1, 'missed': 0, 'empty': 0, 'stale': 0}: **passed**.
 
 Rolling alerts: none.
 
@@ -124,7 +128,7 @@ Rolling alerts: none.
 | 11 | 2026-10-13T14:53:08+00:00 | True |  | 68.2 |
 | 12 | 2026-10-13T14:54:08+00:00 | True |  | 68.2 |
 | 13 | 2026-10-13T14:55:08+00:00 | True |  | 68.0 |
-| 14 | 2026-10-13T14:56:08+00:00 | True |  | 68.3 |
+| 14 | 2026-10-13T14:56:08+00:00 | False | paused |  |
 | 15 | 2026-10-13T14:57:08+00:00 | True |  | 116.2 |
 | 16 | 2026-10-13T14:58:08+00:00 | True |  | 68.2 |
 | 17 | 2026-10-13T14:59:08+00:00 | True |  | 68.2 |
