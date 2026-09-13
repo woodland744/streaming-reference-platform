@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The booking contract's CI step (v0.1.1, KTD77), from data-contracts-toolkit's examples/ci-consumer/
-# contract-gate.sh (toolkit 0.1.0, its KTD39/KTD40): check a proposed contract change and fail closed.
+# contract-gate.sh as of the 0.1.0 wheel vendored here (the toolkit's KTD39, KTD40, KTD41): check a proposed
+# contract change and fail closed.
 # `make contract-check` runs it in dev, where the vendored wheel provides data-contract and data-contract-gate.
 #
-#   contract-gate.sh [--indicators MANIFEST] OLD_CONTRACT NEW_CONTRACT [SAMPLES_DIRECTORY]
+#   contract_gate.sh [--indicators MANIFEST] OLD_CONTRACT NEW_CONTRACT [SAMPLES_DIRECTORY]
 #
 # Runs `data-contract validate` on NEW, `check-samples` on NEW (when samples are given) and `compatibility`
 # OLD -> NEW, each with --format json --output into a fresh private directory. Each step passes only when
@@ -12,7 +13,7 @@
 # other files cannot pass). Every step runs (so the log shows them all); the script exits 0 only if every
 # step passed.
 #
-# Fail-closed rules (workspace CLAUDE.md, "Shell errexit traps"): each step runs as
+# Fail-closed rules (the workspace CLAUDE.md, "Shell errexit traps"): each step runs as
 # `set +e; ( set -e; ... ); rc=$?; set -e`, never inside `if`/`&&`/`||`/`!` (which turn errexit off), and no
 # command substitution is used as an argument. A missing, stale or partial result cannot pass: the output
 # directory is new for this run and the CLI writes atomically. The toolkit's tests/cli/test_ci_gate.py fails
@@ -29,7 +30,7 @@ if [ "${1:-}" = --indicators ] && [ $# -ge 2 ]; then
   shift 2
 fi
 if [ $# -lt 2 ] || [ $# -gt 3 ]; then
-  echo "usage: contract-gate.sh [--indicators MANIFEST] OLD_CONTRACT NEW_CONTRACT [SAMPLES_DIRECTORY]" >&2
+  echo "usage: contract_gate.sh [--indicators MANIFEST] OLD_CONTRACT NEW_CONTRACT [SAMPLES_DIRECTORY]" >&2
   exit 2
 fi
 old=$1

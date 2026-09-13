@@ -1,3 +1,5 @@
+# A valid booking envelope (v0.1.1, KTD77), JSON text read as YAML 1.2: a .yaml file, so the stream fixture
+# manifest (scripts/fixture_hash.py hashes JSON files under contracts/) stays as it was.
 {"event_id": "evt-0001", "event_type": "booking_created", "booking_id": "bk-1001", "booking_version": 1,
  "event_time": "2026-10-12T09:00:00.000000Z", "emitted_at": "2026-10-12T09:00:01.250000Z", "schema_version": 1,
  "booked_at": "2026-10-12T09:00:00.000000Z", "customer_id": "cus-77", "property_id": "prop-12",

@@ -296,7 +296,6 @@ verify:
 	$(MAKE) scenarios-evidence
 	$(MAKE) scenario SCENARIO=scheduled
 
-# M7 mutation controls in a scratch clone (scripts/m7_controls.sh).
 # v0.1.1 mutation controls (KTD77, the data contracts toolkit) in a scratch clone (scripts/v011_controls.sh).
 v011-controls:
 	$(RUN_PROJECT) v011 v011-controls-steps
@@ -304,6 +303,7 @@ v011-controls:
 v011-controls-steps: stop-extras
 	$(EXCLUSIVE) v011-controls -- bash scripts/v011_controls.sh
 
+# M7 mutation controls in a scratch clone (scripts/m7_controls.sh).
 m7-controls:
 	$(RUN_PROJECT) m7 m7-controls-steps
 
