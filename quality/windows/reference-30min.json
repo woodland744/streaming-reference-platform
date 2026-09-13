@@ -1,0 +1,11 @@
+{
+  "kind": "reference",
+  "description": "R37 reference run: 30 one-minute samples of an active 5 events/s stream. Startup is never scheduled: scripts/live_run.sh sets the first sample 2 minutes after the producer starts. The one injected pause is declared here (the producer stops after event after_event_index for seconds); live_run.sh reads it from this file, and it counts against the objectives.",
+  "period_s": 60,
+  "samples": 30,
+  "sample_tolerance_s": 30,
+  "objectives": {"source_freshness_s": 30, "analytical_freshness_s": 120, "good": [29, 30]},
+  "exclusions": [],
+  "pause": {"after_event_index": 4500, "seconds": 90},
+  "rolling_alert": {"slots": 5, "bad": 2}
+}

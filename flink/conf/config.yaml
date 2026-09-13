@@ -1,0 +1,48 @@
+# Flink configuration baked into the flink-job image (KTD2, KTD7).
+# Process sizes sit inside the compose memory limits: JM 768m of 896m, TM 1088m of 1216m.
+jobmanager:
+  bind-host: 0.0.0.0
+  rpc:
+    address: flink-jobmanager
+    port: 6123
+  execution:
+    failover-strategy: region
+  memory:
+    process:
+      size: 768m
+    jvm-metaspace:
+      size: 192m
+taskmanager:
+  bind-host: 0.0.0.0
+  numberOfTaskSlots: 1
+  memory:
+    process:
+      size: 1088m
+    managed:
+      fraction: 0.1
+parallelism:
+  default: 1
+rest:
+  address: 0.0.0.0
+# Jobs are submitted from the job image, never by uploading jars through the UI (KTD25).
+web:
+  submit:
+    enable: false
+state:
+  backend:
+    type: hashmap
+execution:
+  checkpointing:
+    dir: file:///opt/flink/checkpoints
+    num-retained: 3
+    externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+metrics:
+  reporter:
+    prom:
+      factory:
+        class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+      port: 9249
+env:
+  java:
+    opts:
+      all: --add-exports=java.rmi/sun.rmi.registry=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED --add-opens=java.base/java.text=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.locks=ALL-UNNAMED

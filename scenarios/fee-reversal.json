@@ -1,0 +1,56 @@
+{
+  "scenario": "fee-reversal",
+  "description": "Fee entries in source commit order: a reversal before its parent is staged and then resolves, reversals accumulate up to exactly 100 %, the one that would cross it is over_reversal, a reversal in another currency is reversal_mismatch, a reused fee_entry_id with other content is fee_entry_conflict, and an identical re-delivery is a no-op.",
+  "covers": [
+    "R20",
+    "test matrix: fee reversal/over-reversal"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "fr-e1",
+        "event_type": "booking_created",
+        "booking_id": "FB1",
+        "booking_version": 1,
+        "event_time": "2026-02-01T10:00:00.000000Z",
+        "emitted_at": "2026-02-01T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-02-01T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 100000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e1"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "late_possible": [],
+    "bookings": [
+      {
+        "booking_id": "FB1",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 100000,
+        "currency": "EUR",
+        "booked_at": "2026-02-01T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e1"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Required attributes of each dimension's revisions (KTD70). A revision whose required attribute is missing, null, not a string or empty is rejected at load with reason dimension_missing_attribute and never enters source.dimension_revision; migration 0015 enforces the same rule in the database.",
+  "required": {
+    "customer": ["segment"],
+    "property": ["region"]
+  }
+}

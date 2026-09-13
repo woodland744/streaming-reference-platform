@@ -1,0 +1,176 @@
+{
+  "scenario": "tombstone",
+  "description": "Deletion is terminal: a greater revision is rejected as restore_after_delete, an older one is ledger-only; an old event after a cancellation does not revive the booking.",
+  "covers": [
+    "AE3",
+    "R5 rules 6-7",
+    "test matrix: cancellation/tombstone then old event"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": false,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "tb-e1",
+        "event_type": "booking_created",
+        "booking_id": "T1",
+        "booking_version": 1,
+        "event_time": "2026-01-08T08:00:00.000000Z",
+        "emitted_at": "2026-01-08T08:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-08T08:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 20000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e4",
+      "partition": 0,
+      "event": {
+        "event_id": "tb-e4",
+        "event_type": "booking_deleted",
+        "booking_id": "T1",
+        "booking_version": 4,
+        "event_time": "2026-01-08T09:00:00.000000Z",
+        "emitted_at": "2026-01-08T09:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-08T08:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "deleted",
+        "amount_minor": 20000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e5",
+      "partition": 0,
+      "event": {
+        "event_id": "tb-e5",
+        "event_type": "booking_updated",
+        "booking_id": "T1",
+        "booking_version": 5,
+        "event_time": "2026-01-08T10:00:00.000000Z",
+        "emitted_at": "2026-01-08T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-08T08:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 25000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 0,
+      "event": {
+        "event_id": "tb-e2",
+        "event_type": "booking_updated",
+        "booking_id": "T1",
+        "booking_version": 2,
+        "event_time": "2026-01-08T08:30:00.000000Z",
+        "emitted_at": "2026-01-08T08:30:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-08T08:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 22000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e7",
+      "partition": 1,
+      "event": {
+        "event_id": "tb-e7",
+        "event_type": "booking_cancelled",
+        "booking_id": "T2",
+        "booking_version": 2,
+        "event_time": "2026-01-08T12:00:00.000000Z",
+        "emitted_at": "2026-01-08T12:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-08T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "cancelled",
+        "amount_minor": 15000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e6",
+      "partition": 1,
+      "event": {
+        "event_id": "tb-e6",
+        "event_type": "booking_created",
+        "booking_id": "T2",
+        "booking_version": 1,
+        "event_time": "2026-01-08T11:00:00.000000Z",
+        "emitted_at": "2026-01-08T11:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-08T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 15000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e4",
+      "e2",
+      "e7",
+      "e6"
+    ],
+    "retries": [],
+    "rejected": [
+      {
+        "ref": "e5",
+        "reason": "restore_after_delete",
+        "collides_with": "e4"
+      }
+    ],
+    "late": [],
+    "late_possible": [
+      "e2",
+      "e6"
+    ],
+    "bookings": [
+      {
+        "booking_id": "T1",
+        "booking_version": 4,
+        "status": "deleted",
+        "amount_minor": 20000,
+        "currency": "EUR",
+        "booked_at": "2026-01-08T08:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e4"
+      },
+      {
+        "booking_id": "T2",
+        "booking_version": 2,
+        "status": "cancelled",
+        "amount_minor": 15000,
+        "currency": "EUR",
+        "booked_at": "2026-01-08T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e7"
+      }
+    ]
+  }
+}

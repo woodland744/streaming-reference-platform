@@ -1,0 +1,4 @@
+# Negative control: the host network namespace.
+services:
+  kafka:
+    network_mode: host

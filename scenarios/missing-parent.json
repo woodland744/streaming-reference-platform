@@ -1,0 +1,58 @@
+{
+  "scenario": "missing-parent",
+  "description": "Phase 2 adds a fee for a booking that does not exist and a reversal of a fee that does not exist. The fee is kept with an unknown booking, the reversal stays staged, both are recorded as unresolved, publication is blocked and phase 1's generation stays published.",
+  "covers": [
+    "AE6",
+    "R18",
+    "R29",
+    "test matrix: missing dimension/fee parent"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "mp-e1",
+        "event_type": "booking_created",
+        "booking_id": "MP1",
+        "booking_version": 1,
+        "event_time": "2026-08-01T10:00:00.000000Z",
+        "emitted_at": "2026-08-01T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-08-01T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 30000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e1"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "late_possible": [],
+    "bookings": [
+      {
+        "booking_id": "MP1",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 30000,
+        "currency": "EUR",
+        "booked_at": "2026-08-01T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e1"
+      }
+    ]
+  }
+}

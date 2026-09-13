@@ -1,0 +1,34 @@
+# Booking analytics models (U9, U10; KTD9, KTD51). Every model is run-scoped: the run_scoped
+# materialization (macros/run_scoped.sql) deletes the run's rows and inserts them again, so each
+# attempt of a run replaces its earlier attempt and other runs stay untouched. Pass the run with
+# --vars '{run_id: <id>}'; inputs come only from its manifest.
+name: booking_analytics
+version: "0.1.0"
+config-version: 2
+profile: booking_analytics
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+clean-targets: []
+
+models:
+  booking_analytics:
+    +materialized: run_scoped
+    +pre-hook: "{{ assert_sealed() }}"
+    # Views over the run-scoped marts, in schema published, readable by dashboard_reader (KTD59).
+    published:
+      +materialized: view
+      +schema: published
+      +grants:
+        select: ["dashboard_reader"]
+
+vars:
+  run_id: ""
+  base_run_id: ""
+  build_mode: full
+  interval_from: ""
+  interval_to: ""
+
+flags:
+  send_anonymous_usage_stats: false
+  partial_parse: false

@@ -1,0 +1,11 @@
+{
+  "kind": "continuous",
+  "description": "The demo stack's open-ended window: one sample a minute with the demo objectives (doc measurement protocol), evaluated over the recent samples for Grafana. Not a reference run.",
+  "period_s": 60,
+  "samples": null,
+  "keep_samples": 60,
+  "sample_tolerance_s": 30,
+  "objectives": {"source_freshness_s": 30, "analytical_freshness_s": 120, "good": [29, 30]},
+  "exclusions": [],
+  "rolling_alert": {"slots": 5, "bad": 2}
+}

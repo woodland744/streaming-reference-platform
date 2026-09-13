@@ -1,0 +1,46 @@
+version: 2
+
+models:
+  - name: fct_booking
+    columns:
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['confirmed', 'cancelled', 'deleted']
+      - name: customer_segment
+        data_tests: [not_null]
+      - name: property_region
+        data_tests: [not_null]
+  - name: fee_decision
+    columns:
+      - name: decision
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['accepted', 'staged', 'rejected']
+  - name: fee_rejection
+    columns:
+      - name: reason
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['over_reversal', 'reversal_mismatch', 'fee_entry_conflict']
+  - name: fct_booking_fee
+    columns:
+      - name: property_region
+        data_tests: [not_null]
+  - name: unresolved_keys
+    columns:
+      - name: kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['customer', 'property', 'fee_booking', 'reversal_parent']
+  - name: dimension_conflict
+    columns:
+      - name: reason
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['dimension_conflict']

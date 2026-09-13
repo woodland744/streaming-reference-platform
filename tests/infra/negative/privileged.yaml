@@ -1,0 +1,4 @@
+# Negative control: a privileged service.
+services:
+  postgres:
+    privileged: true

@@ -1,0 +1,109 @@
+{
+  "scenario": "date-region-move",
+  "description": "Phase 2 moves booking DM1 to another booked_at date and property. Its old group loses it, its new group gains it, the other booking in the old group stays, and its fee keeps its immutable property key.",
+  "covers": [
+    "R17",
+    "R31",
+    "test matrix: changed date/region"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": true,
+  "emissions": [
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "dm-e1",
+        "event_type": "booking_created",
+        "booking_id": "DM1",
+        "booking_version": 1,
+        "event_time": "2026-05-01T10:00:00.000000Z",
+        "emitted_at": "2026-05-01T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-05-01T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 40000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e2",
+      "partition": 1,
+      "event": {
+        "event_id": "dm-e2",
+        "event_type": "booking_created",
+        "booking_id": "DM2",
+        "booking_version": 1,
+        "event_time": "2026-05-01T11:00:00.000000Z",
+        "emitted_at": "2026-05-01T11:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-05-01T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 10000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e3",
+      "partition": 0,
+      "event": {
+        "event_id": "dm-e3",
+        "event_type": "booking_updated",
+        "booking_id": "DM1",
+        "booking_version": 2,
+        "event_time": "2026-05-02T09:00:00.000000Z",
+        "emitted_at": "2026-05-02T09:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-05-03T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "status": "confirmed",
+        "amount_minor": 45000,
+        "currency": "EUR"
+      },
+      "phase": 2
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e1",
+      "e2",
+      "e3"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "late_possible": [],
+    "bookings": [
+      {
+        "booking_id": "DM1",
+        "booking_version": 2,
+        "status": "confirmed",
+        "amount_minor": 45000,
+        "currency": "EUR",
+        "booked_at": "2026-05-03T10:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P2",
+        "event_ref": "e3"
+      },
+      {
+        "booking_id": "DM2",
+        "booking_version": 1,
+        "status": "confirmed",
+        "amount_minor": 10000,
+        "currency": "EUR",
+        "booked_at": "2026-05-01T11:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e2"
+      }
+    ]
+  }
+}

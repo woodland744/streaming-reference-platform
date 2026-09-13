@@ -1,0 +1,179 @@
+{
+  "description": "RFC 8785 known-answer vectors shared by the Python and Java suites (KTD4). Every expected canonical string was written by hand; sha256 values are of those strings as UTF-8. 'input' is JSON text, 'input_base64' raw bytes. Parse limits: integers in [-(2^53-1), 2^53-1] only, no floats/exponents/NaN, no duplicate keys, no lone surrogates, nesting depth at most 32, strict UTF-8 without a byte order mark.",
+  "canonical": [
+    {
+      "name": "nested objects and key order",
+      "input": "{\"b\": 1, \"a\": {\"d\": [3, 2, 1], \"c\": null}}",
+      "canonical": "{\"a\":{\"c\":null,\"d\":[3,2,1]},\"b\":1}",
+      "sha256": "99292fc65b1416433c73754bd2133c24f100c4da791e825377abb6756eeb69ae"
+    },
+    {
+      "name": "keys sorted by UTF-16 code units (RFC 8785 section 3.2.3)",
+      "input": "{\"\\u20ac\":\"Euro Sign\",\"\\r\":\"Carriage Return\",\"\\ufb33\":\"Hebrew Letter Dalet With Dagesh\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Emoji: Grinning Face\",\"\\u0080\":\"Control\",\"\\u00f6\":\"Latin Small Letter O With Diaeresis\"}",
+      "canonical": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\u0080\":\"Control\",\"\u00f6\":\"Latin Small Letter O With Diaeresis\",\"\u20ac\":\"Euro Sign\",\"\ud83d\ude00\":\"Emoji: Grinning Face\",\"\ufb33\":\"Hebrew Letter Dalet With Dagesh\"}",
+      "sha256": "5e321556d22018a9656991a9e94f77ec175fa193e52a2429d312f8419ec8b08c"
+    },
+    {
+      "name": "string escapes: short forms, \\u00xx for other controls, everything else raw",
+      "input": "[\"\\u0000\\u0007\\b\\t\\n\\f\\r\\u001f\\\"\\\\\\/\\u007f\\u00e9\\u2028\\ufeff\\ud83d\\ude00A\\u0042\"]",
+      "canonical": "[\"\\u0000\\u0007\\b\\t\\n\\f\\r\\u001f\\\"\\\\/\u007f\u00e9\u2028\ufeff\ud83d\ude00AB\"]",
+      "sha256": "a011d2128b63896317b678b5c06b5e4b92f1935f7ebcf5e41fdd909a562d940b"
+    },
+    {
+      "name": "integers at the safe limits and negative zero",
+      "input": "[0, -0, 9007199254740991, -9007199254740991, 1, -1]",
+      "canonical": "[0,0,9007199254740991,-9007199254740991,1,-1]",
+      "sha256": "6771009ac1deabc8b86ae19e739dfa6d04bda619b55ab72204decbfc3fd0195d"
+    },
+    {
+      "name": "literals and empty containers, empty key sorts first",
+      "input": "{\"z\": [true, false, null], \"a\": {}, \"\": []}",
+      "canonical": "{\"\":[],\"a\":{},\"z\":[true,false,null]}",
+      "sha256": "2628b2cdd5dc824a3f1ab55ea5b3078c11846ad855861bc37067a9765ebda3a4"
+    },
+    {
+      "name": "whitespace between tokens is dropped",
+      "input": " \t\r\n{ \"a\" : [ 1 , 2 ] }\n ",
+      "canonical": "{\"a\":[1,2]}",
+      "sha256": "01530d164d479cf08e26d3b1ad9bdba927120d97e2d057a6d792db778780d720"
+    },
+    {
+      "name": "32 levels of nesting",
+      "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+      "canonical": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+      "sha256": "0a1731009840e8e7ccd8b1af7a7c61381043f415ae20dfad21a86d7f9f317edb"
+    }
+  ],
+  "envelopes": [
+    {
+      "name": "base envelope, already canonical",
+      "input": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"event_id\":\"e1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "canonical": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"event_id\":\"e1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "envelope_hash": "b621c76ff853f9ca90e8195e509ef56783697d613ff4a650b85c42742dd5eb17",
+      "business_canonical": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "business_hash": "17c4c8cf6a9f772f12bd1c5edd8e997803f8f1fbc22482f5cd2b1fd557a91fe0"
+    },
+    {
+      "name": "same envelope reordered, spaced and with escaped ASCII: same hashes",
+      "input": "{\n  \"status\": \"confirmed\", \"schema_version\": 1, \"property_id\": \"\\u0050\\u0031\",\n  \"event_type\": \"booking_created\", \"event_time\": \"2026-01-10T09:00:00.000000Z\",\n  \"event_id\": \"e1\", \"emitted_at\": \"2026-01-10T09:00:01.000000Z\", \"customer_id\": \"C1\",\n  \"currency\": \"EUR\", \"booking_version\": 1, \"booking_id\": \"B\\u0031\",\n  \"booked_at\": \"2026-01-10T09:00:00.000000Z\", \"amount_minor\": 120000\n}\n",
+      "canonical": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"event_id\":\"e1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "envelope_hash": "b621c76ff853f9ca90e8195e509ef56783697d613ff4a650b85c42742dd5eb17",
+      "business_canonical": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "business_hash": "17c4c8cf6a9f772f12bd1c5edd8e997803f8f1fbc22482f5cd2b1fd557a91fe0"
+    },
+    {
+      "name": "new event_id and emitted_at, same business content: business_hash equals the base",
+      "input": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:05:00.000000Z\",\"event_id\":\"e1-again\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "canonical": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:05:00.000000Z\",\"event_id\":\"e1-again\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "envelope_hash": "7fb4b29785559756151b5c7cc20f1922bef59b68efece5961d7e670e70a0cfed",
+      "business_canonical": "{\"amount_minor\":120000,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "business_hash": "17c4c8cf6a9f772f12bd1c5edd8e997803f8f1fbc22482f5cd2b1fd557a91fe0"
+    },
+    {
+      "name": "integers at 2^53-1 in JPY",
+      "input": "{\"amount_minor\":9007199254740991,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B-max\",\"booking_version\":9007199254740991,\"currency\":\"JPY\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"event_id\":\"e-max\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_updated\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "canonical": "{\"amount_minor\":9007199254740991,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B-max\",\"booking_version\":9007199254740991,\"currency\":\"JPY\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"event_id\":\"e-max\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_updated\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "envelope_hash": "9d814d804c9f272227d47c8489b0fc6149f81637dd9b4f94db79024424b9b9e2",
+      "business_canonical": "{\"amount_minor\":9007199254740991,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B-max\",\"booking_version\":9007199254740991,\"currency\":\"JPY\",\"customer_id\":\"C1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_updated\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "business_hash": "2281e8d7f8e3333b9f4a1887cb8093e534dbe47c12a436b0fba6a296d946ba24"
+    },
+    {
+      "name": "negative zero amount canonicalises to 0",
+      "input": "{\"amount_minor\":-0,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"event_id\":\"e-zero\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "canonical": "{\"amount_minor\":0,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"emitted_at\":\"2026-01-10T09:00:01.000000Z\",\"event_id\":\"e-zero\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "envelope_hash": "23d977d3984675a15c0b1ab7f4868cac95bd5d8e8150db5643b291736774c8a4",
+      "business_canonical": "{\"amount_minor\":0,\"booked_at\":\"2026-01-10T09:00:00.000000Z\",\"booking_id\":\"B1\",\"booking_version\":1,\"currency\":\"EUR\",\"customer_id\":\"C1\",\"event_time\":\"2026-01-10T09:00:00.000000Z\",\"event_type\":\"booking_created\",\"property_id\":\"P1\",\"schema_version\":1,\"status\":\"confirmed\"}",
+      "business_hash": "59093b21a126de391984d13668ba024bc80561e417549519dc23ce12f5d25212"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "float with a fraction",
+      "input": "{\"a\":1.5}"
+    },
+    {
+      "name": "integer-valued float",
+      "input": "{\"a\":2.0}"
+    },
+    {
+      "name": "exponent",
+      "input": "{\"a\":1E2}"
+    },
+    {
+      "name": "NaN",
+      "input": "{\"a\":NaN}"
+    },
+    {
+      "name": "Infinity",
+      "input": "{\"a\":-Infinity}"
+    },
+    {
+      "name": "integer above 2^53-1",
+      "input": "{\"a\":9007199254740992}"
+    },
+    {
+      "name": "integer below -(2^53-1)",
+      "input": "{\"a\":-9007199254740992}"
+    },
+    {
+      "name": "leading zero",
+      "input": "{\"a\":01}"
+    },
+    {
+      "name": "lone high surrogate escape",
+      "input": "{\"a\":\"\\ud800\"}"
+    },
+    {
+      "name": "lone low surrogate escape in a key",
+      "input": "{\"\\udc00\":1}"
+    },
+    {
+      "name": "duplicate key",
+      "input": "{\"a\":1,\"a\":1}"
+    },
+    {
+      "name": "duplicate key in a nested object",
+      "input": "{\"a\":{\"b\":1,\"b\":2}}"
+    },
+    {
+      "name": "unescaped control character in a string",
+      "input": "{\"a\":\"x\ty\"}"
+    },
+    {
+      "name": "trailing data",
+      "input": "{\"a\":1} x"
+    },
+    {
+      "name": "two documents",
+      "input": "{\"a\":1}{\"a\":2}"
+    },
+    {
+      "name": "unterminated",
+      "input": "{\"a\":1"
+    },
+    {
+      "name": "33 levels of nesting",
+      "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+    },
+    {
+      "name": "empty input",
+      "input": ""
+    },
+    {
+      "name": "UTF-8 byte order mark",
+      "input_base64": "77u/eyJhbW91bnRfbWlub3IiOjEyMDAwMCwiYm9va2VkX2F0IjoiMjAyNi0wMS0xMFQwOTowMDowMC4wMDAwMDBaIiwiYm9va2luZ19pZCI6IkIxIiwiYm9va2luZ192ZXJzaW9uIjoxLCJjdXJyZW5jeSI6IkVVUiIsImN1c3RvbWVyX2lkIjoiQzEiLCJlbWl0dGVkX2F0IjoiMjAyNi0wMS0xMFQwOTowMDowMS4wMDAwMDBaIiwiZXZlbnRfaWQiOiJlMSIsImV2ZW50X3RpbWUiOiIyMDI2LTAxLTEwVDA5OjAwOjAwLjAwMDAwMFoiLCJldmVudF90eXBlIjoiYm9va2luZ19jcmVhdGVkIiwicHJvcGVydHlfaWQiOiJQMSIsInNjaGVtYV92ZXJzaW9uIjoxLCJzdGF0dXMiOiJjb25maXJtZWQifQ=="
+    },
+    {
+      "name": "invalid UTF-8 byte",
+      "input_base64": "eyJhIjoi/yJ9"
+    },
+    {
+      "name": "UTF-8 encoded surrogate (CESU)",
+      "input_base64": "eyJhIjoi7aCAIn0="
+    },
+    {
+      "name": "UTF-16 with BOM",
+      "input_base64": "//57ACIAYQAiADoAMQB9AA=="
+    }
+  ]
+}

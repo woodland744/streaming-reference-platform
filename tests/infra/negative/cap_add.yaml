@@ -1,0 +1,4 @@
+# Negative control: an added Linux capability.
+services:
+  kafka:
+    cap_add: [NET_ADMIN]

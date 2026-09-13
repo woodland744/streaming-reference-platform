@@ -1,0 +1,98 @@
+{
+  "scenario": "uncancel",
+  "description": "A greater confirmed revision un-cancels a booking; an older revision arriving afterwards does not change it.",
+  "covers": [
+    "AE11",
+    "R5"
+  ],
+  "config": {
+    "base": "default"
+  },
+  "analytics": false,
+  "emissions": [
+    {
+      "ref": "e2",
+      "partition": 0,
+      "event": {
+        "event_id": "uc-e2",
+        "event_type": "booking_cancelled",
+        "booking_id": "U1",
+        "booking_version": 2,
+        "event_time": "2026-01-09T10:00:00.000000Z",
+        "emitted_at": "2026-01-09T10:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-09T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "cancelled",
+        "amount_minor": 33000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e3",
+      "partition": 0,
+      "event": {
+        "event_id": "uc-e3",
+        "event_type": "booking_updated",
+        "booking_id": "U1",
+        "booking_version": 3,
+        "event_time": "2026-01-09T11:00:00.000000Z",
+        "emitted_at": "2026-01-09T11:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-09T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 34000,
+        "currency": "EUR"
+      }
+    },
+    {
+      "ref": "e1",
+      "partition": 0,
+      "event": {
+        "event_id": "uc-e1",
+        "event_type": "booking_created",
+        "booking_id": "U1",
+        "booking_version": 1,
+        "event_time": "2026-01-09T09:00:00.000000Z",
+        "emitted_at": "2026-01-09T09:00:01.000000Z",
+        "schema_version": 1,
+        "booked_at": "2026-01-09T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "status": "confirmed",
+        "amount_minor": 33000,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "barriers": [],
+  "expected": {
+    "accepted": [
+      "e2",
+      "e3",
+      "e1"
+    ],
+    "retries": [],
+    "rejected": [],
+    "late": [],
+    "late_possible": [
+      "e1"
+    ],
+    "bookings": [
+      {
+        "booking_id": "U1",
+        "booking_version": 3,
+        "status": "confirmed",
+        "amount_minor": 34000,
+        "currency": "EUR",
+        "booked_at": "2026-01-09T09:00:00.000000Z",
+        "customer_id": "C1",
+        "property_id": "P1",
+        "event_ref": "e3"
+      }
+    ]
+  }
+}

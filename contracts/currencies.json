@@ -1,0 +1,8 @@
+{
+  "description": "Supported currencies and their display exponents. Amounts are integer minor units; display divides by 10^exponent. No two currencies are ever summed.",
+  "currencies": {
+    "EUR": {"exponent": 2},
+    "JPY": {"exponent": 0},
+    "USD": {"exponent": 2}
+  }
+}

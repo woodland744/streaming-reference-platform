@@ -1,0 +1,19 @@
+# Scrape targets for the ops profile (U16; R36, KTD12): Flink's bundled PrometheusReporter on both
+# Flink processes, and the warehouse-runner container's two processes: the schedule (runner
+# outcomes, reconciliation backlog, published input age) and the SLO sampler (freshness and SLO
+# status). No Kafka or PostgreSQL exporter: lag comes from the Flink Kafka source metrics.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: flink
+    static_configs:
+      - targets: ["flink-jobmanager:9249", "flink-taskmanager:9249"]
+  - job_name: warehouse-runner
+    static_configs:
+      - targets: ["warehouse-runner:9101"]
+  - job_name: slo-sampler
+    static_configs:
+      - targets: ["warehouse-runner:9102"]

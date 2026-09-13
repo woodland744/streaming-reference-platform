@@ -1,0 +1,49 @@
+{
+  "scenario": "tombstone-fees",
+  "entries": [
+    {
+      "fee_entry_id": "ds-F2",
+      "booking_id": "DS2",
+      "property_id": "P1",
+      "entry_type": "reversal",
+      "fee_minor": -100,
+      "currency": "EUR",
+      "effective_at": "2026-09-02T09:00:00.000000Z",
+      "reversed_entry_id": "ds-F1",
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ds-F3",
+      "booking_id": "DS1",
+      "property_id": "P1",
+      "entry_type": "earned",
+      "fee_minor": 300,
+      "currency": "EUR",
+      "effective_at": "2026-08-31T11:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ds-F4",
+      "booking_id": "DS2",
+      "property_id": "P3",
+      "entry_type": "earned",
+      "fee_minor": 70,
+      "currency": "EUR",
+      "effective_at": "2026-09-01T13:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 1
+    },
+    {
+      "fee_entry_id": "ds-F1",
+      "booking_id": "DS2",
+      "property_id": "P1",
+      "entry_type": "earned",
+      "fee_minor": 500,
+      "currency": "EUR",
+      "effective_at": "2026-09-01T12:00:00.000000Z",
+      "reversed_entry_id": null,
+      "phase": 2
+    }
+  ]
+}

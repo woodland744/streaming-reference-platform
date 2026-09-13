@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dc.local/streaming-reference-platform/booking-envelope/v1.schema.json",
+  "title": "Booking envelope, schema_version 1",
+  "description": "A full booking snapshot. Read schema_version first: a missing or non-integer value is invalid_contract, an unknown integer is unknown_schema_version. Then this schema applies (invalid_contract), then the calendar check of every timestamp (invalid_contract), then x-status-by-event-type (status_type_mismatch). Numbers are integers in [-(2^53-1), 2^53-1]; floats, NaN and exponents are rejected while parsing. Patterns reject C0, DEL, C1, U+2028 and U+2029 anywhere and end with (?![\\s\\S]) instead of $, because $ matches before a final line terminator in Python (\\n) and Java (\\n, \\r, U+0085, U+2028, U+2029).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id", "event_type", "booking_id", "booking_version", "event_time", "emitted_at",
+    "schema_version", "booked_at", "customer_id", "property_id", "status", "amount_minor", "currency"
+  ],
+  "properties": {
+    "event_id": {"$ref": "#/$defs/id"},
+    "event_type": {"enum": ["booking_created", "booking_updated", "booking_cancelled", "booking_deleted"]},
+    "booking_id": {"$ref": "#/$defs/id"},
+    "booking_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "event_time": {"$ref": "#/$defs/timestamp"},
+    "emitted_at": {"$ref": "#/$defs/timestamp"},
+    "schema_version": {"const": 1},
+    "booked_at": {"$ref": "#/$defs/timestamp"},
+    "customer_id": {"$ref": "#/$defs/id"},
+    "property_id": {"$ref": "#/$defs/id"},
+    "status": {"enum": ["confirmed", "cancelled", "deleted"]},
+    "amount_minor": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "currency": {"enum": ["EUR", "JPY", "USD"]}
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z(?![\\s\\S])"
+    }
+  },
+  "x-status-by-event-type": {
+    "booking_created": "confirmed",
+    "booking_updated": "confirmed",
+    "booking_cancelled": "cancelled",
+    "booking_deleted": "deleted"
+  }
+}

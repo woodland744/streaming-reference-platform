@@ -1,0 +1,16 @@
+{
+  "description": "Closed reason-code sets (R20, R42). Ingestion reasons come from the contract validators (invalid_contract, unknown_schema_version, status_type_mismatch) or from the database ingestion function (the others). Fee and dimension reasons come from the warehouse build. Source reasons come from the loader, which refuses a dimension revision without a required attribute (contracts/dimension-attributes.json).",
+  "ingestion": [
+    "invalid_contract",
+    "unknown_schema_version",
+    "status_type_mismatch",
+    "event_id_conflict",
+    "revision_conflict",
+    "revision_duplicate",
+    "restore_after_delete"
+  ],
+  "contract": ["invalid_contract", "unknown_schema_version", "status_type_mismatch"],
+  "fee": ["over_reversal", "reversal_mismatch", "fee_entry_conflict"],
+  "dimension": ["dimension_conflict"],
+  "source": ["dimension_missing_attribute"]
+}
