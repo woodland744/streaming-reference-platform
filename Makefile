@@ -23,7 +23,7 @@ DEMO_PROFILES := --profile core --profile analytics --profile ops
 .PHONY: help build up up-core down stop-extras facts check-compose test-py test-java test-host \
 	evidence-header ci ci-steps lock fixtures-doc migrate job-jar check-job-lib scenarios-m2 scenarios-m3 scenario \
 	scenario-steps scenarios-m2-steps scenarios-m3-steps scenarios-evidence pytest pytest-steps m5-evidence m5-evidence-steps m6-evidence m6-evidence-steps m6-timing m6-timing-steps m6-controls m6-controls-steps monitoring-check monitoring-check-steps slo-run-steps benchmark-query-steps m7-controls m7-controls-steps clean-clone-check m6-targets m6-targets-steps analytics-oracle analytics-oracle-steps \
-	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo \
+	oracle-check dbt-build test-dashboard slo-run demo verify analytics-demo contract-check v011-controls v011-controls-steps \
 	warehouse-run warehouse-backfill benchmark-query
 
 help:
@@ -100,8 +100,19 @@ ci-steps: stop-extras up-core
 	$(MAKE) test-host
 	$(MAKE) check-job-lib
 	$(MAKE) oracle-check
+	$(MAKE) contract-check
 	$(MAKE) evidence-header FACTS=$(FACTS) STAMP=$(STAMP) \
-		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed --check check-job-lib=passed --check oracle-check=passed"
+		CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed --check check-job-lib=passed --check oracle-check=passed --check contract-check=passed"
+
+# The booking contract (v0.1.1, KTD77): the data contracts toolkit's gate (validate, check-samples and
+# compatibility from the released baseline), run in dev with the vendored, hash-pinned wheel. It fails
+# closed: any decision but valid/compatible fails the target, and so `make ci`. CONTRACT and
+# CONTRACT_BASELINE choose other files (contracts/examples/ shows one change that passes, one that blocks).
+CONTRACT ?= contracts/booking-event.contract.yaml
+CONTRACT_BASELINE ?= contracts/booking-event.baseline.contract.yaml
+contract-check: stop-extras
+	$(EXCLUSIVE) contract-check -- $(DEV) bash scripts/contract_gate.sh --indicators contracts/quality-indicators.yaml \
+		$(CONTRACT_BASELINE) $(CONTRACT) contracts/contract-samples
 
 # Migrates the stack's database (booking); tests and scenarios migrate databases of their own.
 migrate: stop-extras
@@ -113,7 +124,10 @@ fixtures-doc: stop-extras
 lock: stop-extras
 	$(EXCLUSIVE) lock -- $(COMPOSE) run --rm --no-deps -e HOME=/tmp dev sh -c 'pip install -q --user uv==0.13.0 && \
 		/tmp/.local/bin/uv pip compile --quiet --generate-hashes --python-version 3.12 \
-		--python-platform x86_64-unknown-linux-gnu --no-header -o requirements.lock requirements.in'
+		--python-platform x86_64-unknown-linux-gnu --no-header -o requirements.lock requirements.in && \
+		/tmp/.local/bin/uv pip compile --quiet --generate-hashes --python-version 3.12 \
+		--python-platform x86_64-unknown-linux-gnu --no-header -c requirements.lock \
+		-o requirements-contracts.lock requirements-contracts.in'
 
 # The job jar that flink-client submits (flink/target/booking-job.jar).
 # target/lib is emptied first, so a dependency removed from the pom cannot linger in the image.
@@ -283,6 +297,13 @@ verify:
 	$(MAKE) scenario SCENARIO=scheduled
 
 # M7 mutation controls in a scratch clone (scripts/m7_controls.sh).
+# v0.1.1 mutation controls (KTD77, the data contracts toolkit) in a scratch clone (scripts/v011_controls.sh).
+v011-controls:
+	$(RUN_PROJECT) v011 v011-controls-steps
+
+v011-controls-steps: stop-extras
+	$(EXCLUSIVE) v011-controls -- bash scripts/v011_controls.sh
+
 m7-controls:
 	$(RUN_PROJECT) m7 m7-controls-steps
 

@@ -62,6 +62,12 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/app/.m2 \
  && chown "${UID}:${GID}" /home/app/.m2
+# The data contracts toolkit (v0.1.1, KTD77): the vendored wheel, pinned by its SHA-256 in
+# requirements-contracts.lock (the lock's ./vendor path resolves from /tmp). Only dev gets it.
+COPY requirements-contracts.lock /tmp/requirements-contracts.lock
+COPY vendor/ /tmp/vendor/
+RUN cd /tmp && pip install --no-cache-dir --require-hashes -r /tmp/requirements-contracts.lock \
+ && rm -rf /tmp/requirements-contracts.lock /tmp/vendor
 USER ${UID}:${GID}
 
 FROM flink:2.2.1-java17@sha256:140c3909f06cbea741be78fc630e809fae9dadcbfa492a684acf39efbbf68946 AS flink-job

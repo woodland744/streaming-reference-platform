@@ -1,0 +1,4 @@
+# The data contracts toolkit (v0.1.1, KTD77): the vendored wheel, installed only into the dev image.
+# Regenerate requirements-contracts.lock with `make lock` (constrained by requirements.lock, so the shared
+# packages keep their pins); the lock pins the wheel by its SHA-256.
+data-contracts-toolkit @ ./vendor/data_contracts_toolkit-0.1.0-py3-none-any.whl

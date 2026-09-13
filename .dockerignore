@@ -1,4 +1,6 @@
 *
 !requirements.lock
+!requirements-contracts.lock
+!vendor/
 !flink/conf/
 !flink/target/lib/

@@ -79,7 +79,7 @@ def test_the_check_rejects_each_broken_row(change, message):
 def test_the_decisions_index_is_rendered_from_the_plan():
     assert render_decisions.OUT.read_bytes() == render_decisions.render(), "run: python scripts/render_decisions.py"
     ids = [k for k, _, _ in render_decisions.rows()]
-    assert sorted(ids, key=lambda k: int(k[3:])) == [f"KTD{i}" for i in range(1, 77)], ids
+    assert sorted(ids, key=lambda k: int(k[3:])) == [f"KTD{i}" for i in range(1, 78)], ids
 
 
 def test_every_test_module_has_a_unique_basename():

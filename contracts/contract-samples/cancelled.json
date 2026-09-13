@@ -1,0 +1,4 @@
+{"event_id": "evt-0002", "event_type": "booking_cancelled", "booking_id": "bk-1001", "booking_version": 2,
+ "event_time": "2026-10-13T15:30:00.000000Z", "emitted_at": "2026-10-13T15:30:00.500000Z", "schema_version": 1,
+ "booked_at": "2026-10-12T09:00:00.000000Z", "customer_id": "cus-77", "property_id": "prop-12",
+ "status": "cancelled", "amount_minor": 0, "currency": "JPY"}

@@ -108,6 +108,7 @@ each memory limit):
 - `contracts/reason-codes.json`: the closed reason-code sets. They are ingestion and contract (stream), fee and dimension (warehouse build), and source (loader).
 - `contracts/dimension-attributes.json`: each dimension's required attributes, which are `segment` for customer and `region` for property. A revision without its required attribute as a non-empty string is rejected at load with `dimension_missing_attribute`. It is recorded in `source.dimension_rejection` without its payload, and it never enters `source.dimension_revision`. The database refuses a direct insert too.
 - `contracts/currencies.json`: the currencies and their minor-unit exponents.
+- `contracts/booking-event.contract.yaml` (v0.1.1, KTD77): the booking schema in a data-contracts-toolkit envelope, gated by `make contract-check` (part of `make ci`) against the released `contracts/booking-event.baseline.contract.yaml` with the vendored, hash-pinned toolkit wheel. `contracts/examples/` holds one compatible and one breaking change; `make contract-check CONTRACT=contracts/examples/breaking/booking-event.contract.yaml` fails.
 
 ## Retained data
 

@@ -1,0 +1,72 @@
+# The released booking contract (v0.1.1, KTD77): the baseline `make contract-check` compares
+# contracts/booking-event.contract.yaml against (old producer to new consumer). Update it only on release.
+format_version: 1
+name: booking_event
+version: 1
+owner:
+  team: booking-data
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  $id: https://dc.local/streaming-reference-platform/booking-envelope/v1.schema.json
+  title: Booking envelope, schema_version 1
+  description: 'A full booking snapshot. Read schema_version first: a missing or non-integer value is invalid_contract, an unknown integer is unknown_schema_version. Then this schema applies (invalid_contract), then the calendar check of every timestamp (invalid_contract), then x-status-by-event-type (status_type_mismatch). Numbers are integers in [-(2^53-1), 2^53-1]; floats, NaN and exponents are rejected while parsing. Patterns reject C0, DEL, C1, U+2028 and U+2029 anywhere and end with (?![\s\S]) instead of $, because $ matches before a final line terminator in Python (\n) and Java (\n, \r, U+0085, U+2028, U+2029).'
+  type: object
+  additionalProperties: false
+  required: [event_id, event_type, booking_id, booking_version, event_time, emitted_at, schema_version, booked_at,
+             customer_id, property_id, status, amount_minor, currency]
+  properties:
+    event_id: {$ref: '#/$defs/id'}
+    event_type: {enum: [booking_created, booking_updated, booking_cancelled, booking_deleted]}
+    booking_id: {$ref: '#/$defs/id'}
+    booking_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+    event_time: {$ref: '#/$defs/timestamp'}
+    emitted_at: {$ref: '#/$defs/timestamp'}
+    schema_version: {const: 1}
+    booked_at: {$ref: '#/$defs/timestamp'}
+    customer_id: {$ref: '#/$defs/id'}
+    property_id: {$ref: '#/$defs/id'}
+    status: {enum: [confirmed, cancelled, deleted]}
+    amount_minor: {type: integer, minimum: 0, maximum: 9007199254740991}
+    currency: {enum: [EUR, JPY, USD]}
+  $defs:
+    id:
+      type: string
+      pattern: '^(?![\s\S]*[\u0000-\u001f\u007f-\u009f\u2028\u2029])[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\s\S])'
+    timestamp:
+      type: string
+      pattern: '^(?![\s\S]*[\u0000-\u001f\u007f-\u009f\u2028\u2029])[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z(?![\s\S])'
+  x-status-by-event-type:
+    booking_created: confirmed
+    booking_updated: confirmed
+    booking_cancelled: cancelled
+    booking_deleted: deleted
+classifications:
+  /event_id: internal
+  /event_type: internal
+  /booking_id: internal
+  /booking_version: internal
+  /event_time: internal
+  /emitted_at: internal
+  /schema_version: public
+  /booked_at: internal
+  /customer_id: personal
+  /property_id: internal
+  /status: internal
+  /amount_minor: internal
+  /currency: public
+# Declared metadata only: the stream's replay horizon is Kafka retention, 7 days (streaming plan).
+retention:
+  days: 7
+quality:
+  indicators: [source_freshness, completeness, uniqueness]
+semantics:
+  keys:
+    /event_id: event_identity
+    /booking_id: entity_identity
+    /booking_version: entity_revision
+  money:
+    /amount_minor: {unit: minor, currency_field: /currency}
+  timestamps:
+    /event_time: {meaning: business event time, timezone: UTC}
+    /emitted_at: {meaning: producer emission time, timezone: UTC}
+    /booked_at: {meaning: booking creation time, timezone: UTC}
