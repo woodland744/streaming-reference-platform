@@ -1,0 +1,28 @@
+bash scripts/run_project.sh v011 v011-controls-steps
+run_project: dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3
+make[1]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh v011-controls -- bash scripts/v011_controls.sh
+ok: lock-pins-another-hash fails at: assert locked_hash() == hashlib.sha256(WHEEL.read_bytes()).hexdigest()
+ok: contract-drifts-from-the-schema fails at: assert parser.load(CONTRACT)[0]["schema"] == schema
+ok: ci-step-ignores-failed-steps fails at: assert code == 1 and "contract-gate: compatibility: FAIL (data-contract exit 1, gate exit 1)" in err
+ok: breaking-example-not-breaking fails at: assert code == 1 and "contract-gate: compatibility: FAIL (data-contract exit 1, gate exit 1)" in err
+v011_controls: passed (every mutation failed its guarding test at the assertion under test)
+budget: 1.00 CPUs and 1280 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/v011-controls-20261014T080945Z.log
+exit: 0
+make[1]: Leaving directory '/work/projects/streaming-reference-platform'
+run_project: tearing down dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_flink-checkpoints  Removing
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_kafka-data  Removing
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_postgres-data  Removing
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_prometheus-data  Removing
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_flink-checkpoints  Removed
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_kafka-data  Removed
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_postgres-data  Removed
+ Volume dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_prometheus-data  Removed
+ Network dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_default  Removing
+ Network dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3_default  Removed
+run_project: dc-streaming-reference-platform-run-v011-20261014t080945z-a1d8f3 torn down (exit 0); run exit 0

@@ -1,0 +1,33 @@
+run_project: dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2
+make: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh contract-check -- docker compose run --rm --no-deps dev bash scripts/contract_gate.sh --indicators contracts/quality-indicators.yaml \
+	contracts/booking-event.baseline.contract.yaml contracts/examples/breaking/booking-event.contract.yaml contracts/contract-samples
+ Network dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_default  Creating
+ Network dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_default  Created
+gate: pass: validate valid
+contract-gate: validate: pass
+gate: fail: the decision is invalid, not a pass
+contract-gate: check-samples: FAIL (data-contract exit 1, gate exit 1)
+gate: fail: the decision is incompatible, not a pass
+contract-gate: compatibility: FAIL (data-contract exit 1, gate exit 1)
+contract-gate: FAIL: 2 of 3 steps did not pass
+budget: 1.00 CPUs and 1280 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/contract-check-20261014T081001Z.log
+exit: 1
+make: *** [Makefile:114: contract-check] Error 1
+make: Leaving directory '/work/projects/streaming-reference-platform'
+run_project: tearing down dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_postgres-data  Removing
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_flink-checkpoints  Removing
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_prometheus-data  Removing
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_kafka-data  Removing
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_postgres-data  Removed
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_kafka-data  Removed
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_prometheus-data  Removed
+ Volume dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_flink-checkpoints  Removed
+ Network dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_default  Removing
+ Network dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2_default  Removed
+run_project: dc-streaming-reference-platform-run-contractbad-20261014t081000z-21fef2 torn down (exit 0); run exit 2

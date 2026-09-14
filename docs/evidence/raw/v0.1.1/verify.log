@@ -1,0 +1,957 @@
+docker compose --profile '*' stop
+make ci
+make[1]: Entering directory '/work/projects/streaming-reference-platform'
+bash scripts/run_project.sh ci ci-steps
+run_project: dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4
+make[2]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Starting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Started
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Healthy
+stack baseline:
+flink-jobmanager d84b7b483919244adfc8e502df66a07831609424c83873dbc804176fa0233000 2026-10-14T06:45:58.433609461Z 0
+flink-taskmanager 946956a5a6b3a809fb4d10325bfebf47c8367193e7da1c44a3472a84dac66da0 2026-10-14T06:46:41.641675805Z 0
+kafka ca5dc50fb8f7be798330bac4cfb1ea40a600ea6808b2662f6af1480fb2cbb5a0 2026-10-14T06:45:58.423825597Z 0
+postgres 4e65372276b91bcf3c26ef6404108c1556fcb3829c256ce0e0d0422a2bb9eb4d 2026-10-14T06:45:58.429847779Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T064558Z.log
+exit: 0
+make check-compose FACTS=docs/evidence/raw/facts-20261014T064557Z
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+test -d docs/evidence/raw/facts-20261014T064557Z || bash scripts/docker_facts.sh docs/evidence/raw/facts-20261014T064557Z
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh check-compose -- docker compose run --rm --no-deps dev python scripts/check_compose.py --facts docs/evidence/raw/facts-20261014T064557Z
+containers: 4 checked
+running dc total: 1.80 CPUs, 3264 MiB
+negative bind_outside_repo: failed as expected (volume etc binds /etc)
+negative cap_add: failed as expected (kafka cap_add: ['NET_ADMIN'])
+negative docker_socket: failed as expected (dev mounts /var/run/docker.sock)
+negative foreign_secret: failed as expected (producer holds PGPASSWORD)
+negative host_network: failed as expected (kafka network_mode: host)
+negative oracle_mounts: failed as expected (the oracle's mounts differ from the pinned set or are not all read-only)
+negative over_budget: failed as expected (test needs 3.00 CPUs and 6592 MiB (budget 3.00 CPUs, 5120 MiB))
+negative privileged: failed as expected (postgres privileged: True)
+negative repo_mount: failed as expected (producer mounts the repo root)
+negative swap_not_capped: failed as expected (kafka memswap_limit 1610612736 != mem_limit 805306368)
+negative unlabelled: failed as expected (service postgres)
+negative user_mismatch: failed as expected (postgres runs as '0:0', expected 'postgres')
+check_compose: passed
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/check-compose-20261014T064702Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make test-py FACTS=docs/evidence/raw/facts-20261014T064557Z
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Healthy
+stack baseline:
+flink-jobmanager d84b7b483919244adfc8e502df66a07831609424c83873dbc804176fa0233000 2026-10-14T06:45:58.433609461Z 0
+flink-taskmanager 946956a5a6b3a809fb4d10325bfebf47c8367193e7da1c44a3472a84dac66da0 2026-10-14T06:46:41.641675805Z 0
+kafka ca5dc50fb8f7be798330bac4cfb1ea40a600ea6808b2662f6af1480fb2cbb5a0 2026-10-14T06:45:58.423825597Z 0
+postgres 4e65372276b91bcf3c26ef6404108c1556fcb3829c256ce0e0d0422a2bb9eb4d 2026-10-14T06:45:58.429847779Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T064703Z.log
+exit: 0
+test -d docs/evidence/raw/facts-20261014T064557Z || bash scripts/docker_facts.sh docs/evidence/raw/facts-20261014T064557Z
+bash scripts/run_exclusive.sh test-py -- docker compose run --rm --no-deps dev env SRP_FACTS=docs/evidence/raw/facts-20261014T064557Z python -m pytest
+tests/python/test_producer.py ...                                        [ 90%]
+tests/python/test_reference_replay.py ......                             [ 91%]
+tests/python/test_text_hygiene.py ..                                     [ 91%]
+tests/quality/test_evaluator.py ...........                              [ 93%]
+tests/runner/test_backfill.py ...                                        [ 93%]
+tests/runner/test_check.py ......                                        [ 94%]
+tests/runner/test_equivalence.py ..............                          [ 96%]
+tests/runner/test_idle.py .......                                        [ 96%]
+tests/runner/test_lifecycle.py ........                                  [ 97%]
+tests/runner/test_retry_abandon.py ....                                  [ 98%]
+tests/runner/test_rollback_prune.py .....                                [ 99%]
+tests/runner/test_runner_metrics.py ..                                   [ 99%]
+tests/runner/test_schedule.py ......                                     [100%]
+
+======================= 803 passed in 1473.91s (0:24:33) =======================
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/test-py-20261014T064705Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make test-java
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh test-java -- docker compose run --rm --no-deps dev mvn -B -f flink/pom.xml test
+SLF4J: See http://www.slf4j.org/codes.html#no_static_mdc_binder for further details.
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 13.10 s -- in dc.srp.job.ActivityWindowsTest
+[INFO] Running dc.srp.job.JdbcWriterTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.013 s -- in dc.srp.job.JdbcWriterTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 325, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  22.607 s
+[INFO] Finished at: 2026-10-14T07:12:09Z
+[INFO] ------------------------------------------------------------------------
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/test-java-20261014T071144Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make test-host
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Healthy
+stack baseline:
+flink-jobmanager d84b7b483919244adfc8e502df66a07831609424c83873dbc804176fa0233000 2026-10-14T06:45:58.433609461Z 0
+flink-taskmanager 946956a5a6b3a809fb4d10325bfebf47c8367193e7da1c44a3472a84dac66da0 2026-10-14T06:46:41.641675805Z 0
+kafka ca5dc50fb8f7be798330bac4cfb1ea40a600ea6808b2662f6af1480fb2cbb5a0 2026-10-14T06:45:58.423825597Z 0
+postgres 4e65372276b91bcf3c26ef6404108c1556fcb3829c256ce0e0d0422a2bb9eb4d 2026-10-14T06:45:58.429847779Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T071210Z.log
+exit: 0
+bash scripts/run_exclusive.sh test-host -- bash tests/infra/test_run_exclusive.sh
+test_run_exclusive: passed
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/test-host-20261014T071212Z.log
+exit: 0
+bash tests/infra/test_errexit.sh
+ok: scenario.sh stops at a failing job-args step
+ok: control: scenario.sh submits when job-args succeeds
+ok: stack_baseline.sh fails at a failing docker ps
+ok: docker_facts.sh fails on a failing git status
+ok: control: docker_facts.sh succeeds
+ok: check_job_lib.sh fails at a failing base-image hash
+ok: make up-core stops at a failing service listing
+ok: make stop-extras stops at a failing service listing
+ok: control: make up-core runs when the listing succeeds
+test_errexit: passed
+bash tests/infra/test_stack_baseline.sh
+ok: up refuses OOMKilled=true exit 137
+ok: up refuses OOMKilled=false exit 137
+ok: up refuses OOMKilled=false exit 1
+ok: up allows OOMKilled=false exit 0
+ok: up allows OOMKilled=false exit 143
+ok: up allows a removed container
+ok: up records the removed container in the accepted log
+ok: pre-action passes at the baseline with zero events
+ok: pre-action refuses an identity that left its baseline
+ok: pre-action refuses non-zero memory.events
+ok: accept takes a restart with delta 1
+ok: accept refuses: did not restart
+ok: accept refuses: was recreated
+ok: accept refuses: by policy
+test_stack_baseline: passed
+bash tests/infra/test_scratch.sh
+ok: a marked scratch with a free lock is reclaimed
+ok: a marked scratch whose run holds the lock is kept
+ok: unmarked directories are kept
+ok: scratch_create marks and locks its directory
+ok: a reclaim during scratch_create keeps the directory
+ok: scratch_release removes its scratch
+test_scratch: passed
+bash tests/infra/test_run_project.sh
+ok: project dc-streaming-reference-platform-run-negctl-20261014t071225z-e60b5d runs postgres with its own volume
+ok: another token cannot tear dc-streaming-reference-platform-run-negctl-20261014t071225z-e60b5d down, and dc-streaming-reference-platform-run-negctl-20261014t071225z-e60b5d is unchanged
+ok: dc-streaming-reference-platform-run-negctl-20261014t071225z-e60b5d is refused while its owning run is alive
+ok: the marker of dc-streaming-reference-platform-run-negctl-20261014t071225z-e60b5d is removed with it
+ok: project dc-streaming-reference-platform-run-negctl-20261014t071225z-e60b5d torn down with its own token
+ok: nothing of dc-streaming-reference-platform-run-negctl-20261014t071225z-e60b5d is left
+ok: every container and volume of dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4 is unchanged
+ok: down refuses 'dc-streaming-reference-platform c8a4cdcf916e95d5527474f048ebd6e9' before any docker call
+ok: down refuses 'some-other-project c8a4cdcf916e95d5527474f048ebd6e9' before any docker call
+ok: down refuses 'dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-x c8a4cdcf916e95d5527474f048ebd6e9' before any docker call
+ok: down refuses 'dc-streaming-reference-platform-run-ci-20260101t000000z-abcdef-x c8a4cdcf916e95d5527474f048ebd6e9' before any docker call
+ok: down refuses 'dc-streaming-reference-platform-run-ci-20260101t000000z-abcdef not-a-token' before any docker call
+ok: down refuses 'dc-streaming-reference-platform-run-ci-20260101t000000z-abcdef c8a4cdcf916e95d5527474f048ebd6e90' before any docker call
+ok: a foreign run project (no marker) is refused before any docker call
+ok: a failing run still tears down exactly its own project (dc-streaming-reference-platform-run-stub-20261014t071303z-dd88f0)
+ok: an interrupted run tears down its project from the trap and re-raises SIGINT (exit 130)
+ok: down is refused while an orphaned make holds the run's lock, allowed once it exits
+ok: TERM during a long target tears down in 0s and stops make (exit 143)
+ok: a TERM during the teardown is ignored: it finishes and leaves nothing
+ok: a run killed mid-make leaves nothing of dc-streaming-reference-platform-run-kill-20261014t071314z-248057 (exit 143)
+ok: and dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4 is still unchanged
+test_run_project: passed
+bash tests/infra/test_oracle_isolation.sh
+ok: the oracle check passes as composed
+ok: a mounted producer/ fails the filesystem walk, and only the walk
+ok: producer/ mounted under an innocent name in /oracle fails the content walk
+ok: producer/ mounted at /oracle/committed/scenarios/lib fails the content walk
+ok: database/ mounted under an innocent name outside /oracle fails the image manifest
+ok: producer/canonical.py mounted as the authoring README fails the walk
+ok: a one-byte fixture change fails the regeneration at that file
+test_oracle_isolation: passed
+bash tests/infra/test_runtime_secrets.sh
+ok: producer holds exactly: observer 
+ok: warehouse-runner holds exactly: warehouse_runner 
+ok: dashboard holds exactly: dashboard_reader 
+ok: probe holds exactly: nothing
+ok: control: the producer with the repo mounted holds the superuser password and the role defaults
+ok: control: the scan finds superuser in dev
+ok: control: the scan finds ingest_writer in dev
+ok: control: the scan finds warehouse_runner in dev
+ok: control: the scan finds role-default-pattern in dev
+ok: flink-jobmanager holds at most ingest_writer's own default (''; 4555 files, 276042 jar entries scanned)
+ok: flink-taskmanager holds at most ingest_writer's own default (''; 4555 files, 276042 jar entries scanned)
+ok: flink-client holds only ingest_writer's own default, found inside the job jar too
+ok: control: a secret two archives deep is found, at outer.jar!lib/inner.jar!secret.txt
+ok: control: a corrupt archive fails the scan
+ok: control: nesting past the bound fails the scan
+test_runtime_secrets: passed
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make check-job-lib
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+bash scripts/check_job_lib.sh
+check_job_lib: 26 jars match (flink:2.2.1-java17@sha256:140c3909f06cbea741be78fc630e809fae9dadcbfa492a684acf39efbbf68946 + flink/target/lib)
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make oracle-check
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh --starts oracle oracle-check -- docker compose run --rm --no-deps oracle
+    "oracle_mounts": [
+      "audit",
+      "authoring",
+      "bin",
+      "committed"
+    ],
+    "problems": [],
+    "skipped": [
+      "/proc",
+      "/sys",
+      "/dev"
+    ],
+    "unreadable_image_paths": 14
+  }
+}
+budget: 2.00 CPUs and 3520 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/oracle-check-20261014T073017Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make contract-check
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh contract-check -- docker compose run --rm --no-deps dev bash scripts/contract_gate.sh --indicators contracts/quality-indicators.yaml \
+	contracts/booking-event.baseline.contract.yaml contracts/booking-event.contract.yaml contracts/contract-samples
+gate: pass: validate valid
+contract-gate: validate: pass
+gate: pass: check-samples valid
+contract-gate: check-samples: pass
+gate: pass: compatibility compatible
+contract-gate: compatibility: pass
+contract-gate: pass: all 3 steps
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/contract-check-20261014T073024Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make evidence-header FACTS=docs/evidence/raw/facts-20261014T064557Z STAMP=20261014T064557Z \
+	CHECKS="--check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed --check check-job-lib=passed --check oracle-check=passed --check contract-check=passed"
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh evidence-header -- docker compose run --rm --no-deps dev python scripts/evidence.py header --postgres \
+	--facts docs/evidence/raw/facts-20261014T064557Z --out docs/evidence/raw/header-20261014T064557Z.json --check check-compose=passed --check test-py=passed --check test-java=passed --check test-host=passed --check check-job-lib=passed --check oracle-check=passed --check contract-check=passed
+evidence header: docs/evidence/raw/header-20261014T064557Z.json
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/evidence-header-20261014T073027Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[2]: Leaving directory '/work/projects/streaming-reference-platform'
+run_project: tearing down dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Stopping
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Stopping
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Stopped
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Removing
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-postgres-1  Removed
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Removing
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-taskmanager-1  Removed
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Stopped
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Removing
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-kafka-1  Removed
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Removing
+ Container dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4-flink-jobmanager-1  Removed
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_postgres-data  Removing
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_flink-checkpoints  Removing
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_kafka-data  Removing
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_prometheus-data  Removing
+ Network dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_default  Removing
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_prometheus-data  Removed
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_postgres-data  Removed
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_flink-checkpoints  Removed
+ Volume dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_kafka-data  Removed
+ Network dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4_default  Removed
+run_project: dc-streaming-reference-platform-run-ci-20261014t064557z-951fb4 torn down (exit 0); run exit 0
+make[1]: Leaving directory '/work/projects/streaming-reference-platform'
+make analytics-oracle
+make[1]: Entering directory '/work/projects/streaming-reference-platform'
+bash scripts/run_project.sh oracle analytics-oracle-steps
+run_project: dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd
+make[2]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Starting
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Started
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Healthy
+stack baseline:
+flink-jobmanager 82e0e24ca26dd6f2e32c1d3af1e5c892ce43a12a2f7796adb6fbbbcdb8b8427e 2026-10-14T07:30:33.795027179Z 0
+flink-taskmanager 977bd25f5b49b1aaed6e5af07713a32a2eb80a9cfee946d8fdf890dbc1276569 2026-10-14T07:31:18.014244291Z 0
+kafka 6c98c9cb47641ae5ddcbc019cbb06c9c9bb139407a0e9b85b742e5173d265b35 2026-10-14T07:30:33.795439736Z 0
+postgres dd71342be76ba5ddf1852d884aa948119cfc8cec18a0d1a486e0e1ed8d5e2d75 2026-10-14T07:30:33.795823679Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T073033Z.log
+exit: 0
+test -d docs/evidence/raw/facts-20261014T073032Z || bash scripts/docker_facts.sh docs/evidence/raw/facts-20261014T073032Z
+bash scripts/run_exclusive.sh analytics-oracle -- docker compose run --rm --no-deps dev env SRP_M4_COMPARE_DIR=docs/evidence/raw/m4/compare-20261014T073032Z \
+	python -m pytest -v tests/analytics tests/db/test_manifest.py
+tests/analytics/test_models_vs_oracle.py::test_singular_tests_fail_on_each_broken_rule[unique_grain_per_run-18] PASSED [ 81%]
+tests/analytics/test_models_vs_oracle.py::test_singular_tests_fail_on_each_broken_rule[unique_grain_per_run-19] PASSED [ 83%]
+tests/analytics/test_models_vs_oracle.py::test_an_invalid_run_id_fails_before_any_sql_without_echoing_it PASSED [ 84%]
+tests/db/test_manifest.py::test_seal_captures_every_input_and_hashes_the_sorted_lists PASSED [ 86%]
+tests/db/test_manifest.py::test_empty_input_lists_hash_as_empty_parts PASSED [ 87%]
+tests/db/test_manifest.py::test_seal_needs_one_snapshot PASSED           [ 89%]
+tests/db/test_manifest.py::test_a_bad_run_id_is_refused_without_echoing_it PASSED [ 90%]
+tests/db/test_manifest.py::test_runner_reads_but_cannot_write_runs_directly PASSED [ 92%]
+tests/db/test_manifest.py::test_manifests_are_append_only[ops.manifest_ledger] PASSED [ 93%]
+tests/db/test_manifest.py::test_manifests_are_append_only[ops.manifest_dimension] PASSED [ 95%]
+tests/db/test_manifest.py::test_manifests_are_append_only[ops.manifest_fee] PASSED [ 96%]
+tests/db/test_manifest.py::test_the_hash_is_chunked_and_matches_an_independent_recomputation_at_every_boundary PASSED [ 98%]
+tests/db/test_manifest.py::test_the_digest_helpers_are_not_callable_by_login_roles PASSED [100%]
+
+======================== 65 passed in 193.63s (0:03:13) ========================
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/analytics-oracle-20261014T073143Z.log
+exit: 0
+make evidence-header FACTS=docs/evidence/raw/facts-20261014T073032Z STAMP=20261014T073032Z CHECKS="--check analytics-oracle=passed"
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh evidence-header -- docker compose run --rm --no-deps dev python scripts/evidence.py header --postgres \
+	--facts docs/evidence/raw/facts-20261014T073032Z --out docs/evidence/raw/header-20261014T073032Z.json --check analytics-oracle=passed
+evidence header: docs/evidence/raw/header-20261014T073032Z.json
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/evidence-header-20261014T073459Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[2]: Leaving directory '/work/projects/streaming-reference-platform'
+run_project: tearing down dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-kafka-1  Stopping
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-postgres-1  Stopping
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-postgres-1  Stopped
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-postgres-1  Removing
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-postgres-1  Removed
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Removing
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-taskmanager-1  Removed
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-jobmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-kafka-1  Stopped
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-kafka-1  Removing
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-kafka-1  Removed
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-jobmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-jobmanager-1  Removing
+ Container dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd-flink-jobmanager-1  Removed
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_flink-checkpoints  Removing
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_kafka-data  Removing
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_postgres-data  Removing
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_prometheus-data  Removing
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_prometheus-data  Removed
+ Network dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_default  Removing
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_kafka-data  Removed
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_flink-checkpoints  Removed
+ Volume dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_postgres-data  Removed
+ Network dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd_default  Removed
+run_project: dc-streaming-reference-platform-run-oracle-20261014t073032z-da13cd torn down (exit 0); run exit 0
+make[1]: Leaving directory '/work/projects/streaming-reference-platform'
+make scenarios-evidence
+make[1]: Entering directory '/work/projects/streaming-reference-platform'
+bash scripts/run_project.sh scenarios facts scenarios-m2-steps scenarios-m3-steps evidence-header \
+	CHECKS="--check scenarios-m2=passed --check scenarios-m3=passed"
+run_project: dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596
+make[2]: Entering directory '/work/projects/streaming-reference-platform'
+test -d docs/evidence/raw/facts-20261014T073504Z || bash scripts/docker_facts.sh docs/evidence/raw/facts-20261014T073504Z
+for s in duplicate reorder conflict tombstone uncancel contract-rejections late; do make scenario-steps SCENARIO=$s || exit 1; done
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Starting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Started
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T073506Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-duplicate -- bash scripts/scenario.sh duplicate
+scenario duplicate: database srp_stream_duplicate_20261014t073622z_2888772, topic booking-duplicate-20261014T073622Z-2888772
+scenario duplicate: job ea853a3ffb52b7271e59ed8f3baa795e (submit.log)
+scenario duplicate: passed
+scenario duplicate: exit 0; logs in docs/evidence/raw/scenario-duplicate-20261014T073622Z-2888772
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-duplicate-20261014T073622Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T073755Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-reorder -- bash scripts/scenario.sh reorder
+scenario reorder: database srp_stream_reorder_20261014t073757z_2895232, topic booking-reorder-20261014T073757Z-2895232
+scenario reorder: job 1bced207a248765408497d69abecc408 (submit.log)
+scenario reorder: passed
+scenario reorder: exit 0; logs in docs/evidence/raw/scenario-reorder-20261014T073757Z-2895232
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-reorder-20261014T073757Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T073921Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-conflict -- bash scripts/scenario.sh conflict
+scenario conflict: database srp_stream_conflict_20261014t073923z_2901624, topic booking-conflict-20261014T073923Z-2901624
+scenario conflict: job 9e25650f793c5cb0a8994d3e6acfc41b (submit.log)
+scenario conflict: passed
+scenario conflict: exit 0; logs in docs/evidence/raw/scenario-conflict-20261014T073923Z-2901624
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-conflict-20261014T073923Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T074047Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-tombstone -- bash scripts/scenario.sh tombstone
+scenario tombstone: database srp_stream_tombstone_20261014t074048z_2907835, topic booking-tombstone-20261014T074048Z-2907835
+scenario tombstone: job 8cf566ae0e6093896c67789d2efe3978 (submit.log)
+scenario tombstone: passed
+scenario tombstone: exit 0; logs in docs/evidence/raw/scenario-tombstone-20261014T074048Z-2907835
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-tombstone-20261014T074048Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T074212Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-uncancel -- bash scripts/scenario.sh uncancel
+scenario uncancel: database srp_stream_uncancel_20261014t074213z_2914063, topic booking-uncancel-20261014T074213Z-2914063
+scenario uncancel: job 35bd2fdb9d105c590270346112ce9f28 (submit.log)
+scenario uncancel: passed
+scenario uncancel: exit 0; logs in docs/evidence/raw/scenario-uncancel-20261014T074213Z-2914063
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-uncancel-20261014T074213Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T074331Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-contract-rejections -- bash scripts/scenario.sh contract-rejections
+scenario contract-rejections: database srp_stream_contract_rejections_20261014t074333z_2920124, topic booking-contract-rejections-20261014T074333Z-2920124
+scenario contract-rejections: job d2aa57728da985a438b8542bf7c37ef0 (submit.log)
+scenario contract-rejections: passed
+scenario contract-rejections: exit 0; logs in docs/evidence/raw/scenario-contract-rejections-20261014T074333Z-2920124
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-contract-rejections-20261014T074333Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T074457Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-late -- bash scripts/scenario.sh late
+scenario late: database srp_stream_late_20261014t074458z_2926564, topic booking-late-20261014T074458Z-2926564
+scenario late: job e5b2c3e138e39ca83070c8b28b8444e2 (submit.log)
+scenario late: passed
+scenario late: exit 0; logs in docs/evidence/raw/scenario-late-20261014T074458Z-2926564
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-late-20261014T074458Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make scenario-steps SCENARIO=crash
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:36:00.906562357Z 0
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T074616Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-crash -- bash scripts/scenario.sh crash
+scenario crash: database srp_stream_crash_20261014t074617z_2932525, topic booking-crash-20261014T074617Z-2932525
+scenario crash: job ef554bb0c661d5da3a4f03fa1e118442 (submit.log)
+scenario crash: passed
+scenario crash: exit 0; logs in docs/evidence/raw/scenario-crash-20261014T074617Z-2932525
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-crash-20261014T074617Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+FAULT=off make scenario-steps SCENARIO=crash
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:47:32.857322539Z 1
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T074846Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-crash -- bash scripts/scenario.sh crash
+scenario crash-fault-off: database srp_stream_crash_fault_off_20261014t074848z_2941936, topic booking-crash-fault-off-20261014T074848Z-2941936
+scenario crash-fault-off: job ba9856bc8ba11babf0512563c83336e1 (submit.log)
+scenario crash-fault-off: passed
+scenario crash-fault-off: exit 0; logs in docs/evidence/raw/scenario-crash-fault-off-20261014T074848Z-2941936
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-crash-20261014T074848Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make scenario-steps SCENARIO=jobmanager-restart
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:35:06.72571681Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:47:32.857322539Z 1
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T075129Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-jobmanager-restart -- bash scripts/scenario.sh jobmanager-restart
+scenario jobmanager-restart: database srp_stream_jobmanager_restart_20261014t075131z_2951108, topic booking-jobmanager-restart-20261014T075131Z-2951108
+scenario jobmanager-restart: job d1139326fb64988062ff70d148bda962 (submit.log)
+scenario jobmanager-restart: job bd47b71eac6f58c59e8786f58809f3d5 (resubmit.log)
+scenario jobmanager-restart: passed
+scenario jobmanager-restart: exit 0; logs in docs/evidence/raw/scenario-jobmanager-restart-20261014T075131Z-2951108
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-jobmanager-restart-20261014T075131Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make scenario-steps SCENARIO=db-outage
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:53:27.506759504Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:47:32.857322539Z 1
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:35:06.724787565Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T075524Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-db-outage -- bash scripts/scenario.sh db-outage
+scenario db-outage: database srp_stream_db_outage_20261014t075526z_2964175, topic booking-db-outage-20261014T075526Z-2964175
+scenario db-outage: job c5bbce5e8da02072399cbd5851ba0bdf (submit.log)
+scenario db-outage: passed
+scenario db-outage: exit 0; logs in docs/evidence/raw/scenario-db-outage-20261014T075526Z-2964175
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-db-outage-20261014T075526Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+make scenario-steps SCENARIO=replay
+make[3]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Healthy
+stack baseline:
+flink-jobmanager a7fd59d4bc7312f599577005ec18411bca5c8b47900e477ac5b30d3a916477e0 2026-10-14T07:53:27.506759504Z 0
+flink-taskmanager afb176c1185d535d2d3be08e7c517823c7fff7db2948b2f04a6a0e04bfd536ae 2026-10-14T07:47:32.857322539Z 1
+kafka c9304340f219a2cccbf8b62d892c5ad676e7021b1c3e1e3383755fa294f646ae 2026-10-14T07:35:06.725261781Z 0
+postgres 821f6d1ddf5c07772d99c6992df45d501ae9dc0b3e4d864ba3c4dcb8a3cbdc14 2026-10-14T07:56:46.887922679Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T075901Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-replay -- bash scripts/scenario.sh replay
+scenario replay: database srp_stream_replay_20261014t075903z_2974238, topic booking-replay-20261014T075903Z-2974238
+scenario replay: job 7aa762d3743c7c6a829154b1f7f7761d (submit.log)
+scenario replay: job e7045e956c81096e7cc3bea6d6cedeb8 (replay-submit.log)
+scenario replay: job 14dbc279683247b8f6afccd5b84b973c (resubmit.log)
+scenario replay: passed
+scenario replay: exit 0; logs in docs/evidence/raw/scenario-replay-20261014T075903Z-2974238
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-replay-20261014T075903Z.log
+exit: 0
+make[3]: Leaving directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+bash scripts/run_exclusive.sh evidence-header -- docker compose run --rm --no-deps dev python scripts/evidence.py header --postgres \
+	--facts docs/evidence/raw/facts-20261014T073504Z --out docs/evidence/raw/header-20261014T073504Z.json --check scenarios-m2=passed --check scenarios-m3=passed
+evidence header: docs/evidence/raw/header-20261014T073504Z.json
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/evidence-header-20261014T080154Z.log
+exit: 0
+make[2]: Leaving directory '/work/projects/streaming-reference-platform'
+run_project: tearing down dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Stopping
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Stopping
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Stopped
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Removing
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-postgres-1  Removed
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Removing
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-taskmanager-1  Removed
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Stopped
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Removing
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-kafka-1  Removed
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Removing
+ Container dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596-flink-jobmanager-1  Removed
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_kafka-data  Removing
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_flink-checkpoints  Removing
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_prometheus-data  Removing
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_postgres-data  Removing
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_prometheus-data  Removed
+ Network dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_default  Removing
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_kafka-data  Removed
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_postgres-data  Removed
+ Volume dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_flink-checkpoints  Removed
+ Network dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596_default  Removed
+run_project: dc-streaming-reference-platform-run-scenarios-20261014t073504z-8b1596 torn down (exit 0); run exit 0
+make[1]: Leaving directory '/work/projects/streaming-reference-platform'
+make scenario SCENARIO=scheduled
+make[1]: Entering directory '/work/projects/streaming-reference-platform'
+bash scripts/run_project.sh scenario scenario-steps SCENARIO=scheduled
+run_project: dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4
+make[2]: Entering directory '/work/projects/streaming-reference-platform'
+services=$(docker compose --profile analytics --profile ops config --services); \
+[ -n "$services" ]; \
+docker compose --profile analytics --profile ops stop $services
+services=$(docker compose --profile core config --services | tr '\n' ' '); \
+bash scripts/run_exclusive.sh --starts "$services" up-core -- \
+	bash scripts/stack_baseline.sh up --profile core
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Starting
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Started
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-postgres-1  Waiting
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-kafka-1  Waiting
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-jobmanager-1  Waiting
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-postgres-1  Healthy
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-jobmanager-1  Healthy
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-kafka-1  Healthy
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Healthy
+stack baseline:
+flink-jobmanager 041d05f8285cdc955d7d4c631d34759c62b33b683198507b4acc19de6db27f7d 2026-10-14T08:02:01.163196104Z 0
+flink-taskmanager 8d940c4587eecf63a155cf2118f8145d10e8cb2e1fb9f8da7d5a3d98194ae07e 2026-10-14T08:02:44.974694491Z 0
+kafka 1636501114c6c53ea19f2ac3c1c0237a18c144d6e92a0ad6b8414368b396dcdc 2026-10-14T08:02:01.155338833Z 0
+postgres 6fa9c05e7aeb044e32ce7d5318c4dbcd50a65d09292841f3c3f1a51774c263df 2026-10-14T08:02:01.153773307Z 0
+budget: 1.80 CPUs and 3264 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/up-core-20261014T080200Z.log
+exit: 0
+bash scripts/run_exclusive.sh --starts dev scenario-scheduled -- bash scripts/scenario.sh scheduled
+scenario scheduled: database srp_stream_scheduled_20261014t080306z_2990655, topic booking-scheduled-20261014T080306Z-2990655
+scenario scheduled: job 184258466ca64c3ae835cc26c28404ce (submit.log)
+scenario scheduled: passed
+scenario scheduled: exit 0; logs in docs/evidence/raw/scenario-scheduled-20261014T080306Z-2990655
+budget: 2.80 CPUs and 4544 MiB with the start (budget 3.00 CPUs, 5120 MiB)
+log: /work/projects/streaming-reference-platform/docs/evidence/raw/scenario-scheduled-20261014T080306Z.log
+exit: 0
+make[2]: Leaving directory '/work/projects/streaming-reference-platform'
+run_project: tearing down dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-kafka-1  Stopping
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-postgres-1  Stopping
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-postgres-1  Stopped
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-postgres-1  Removing
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-postgres-1  Removed
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Removing
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-taskmanager-1  Removed
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-jobmanager-1  Stopping
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-kafka-1  Stopped
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-kafka-1  Removing
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-kafka-1  Removed
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-jobmanager-1  Stopped
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-jobmanager-1  Removing
+ Container dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4-flink-jobmanager-1  Removed
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_flink-checkpoints  Removing
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_postgres-data  Removing
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_kafka-data  Removing
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_prometheus-data  Removing
+ Network dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_default  Removing
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_prometheus-data  Removed
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_flink-checkpoints  Removed
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_postgres-data  Removed
+ Volume dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_kafka-data  Removed
+ Network dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4_default  Removed
+run_project: dc-streaming-reference-platform-run-scenario-20261014t080159z-8706f4 torn down (exit 0); run exit 0
+make[1]: Leaving directory '/work/projects/streaming-reference-platform'
